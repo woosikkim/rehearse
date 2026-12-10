@@ -23,6 +23,7 @@ DATA = os.path.join(TMP, "plugin-data")
 ENV = {k: v for k, v in os.environ.items()
        if not k.startswith(("CLAUDE_PLUGIN_OPTION_", "REHEARSE_", "EVAL_REHEARSE_"))}
 ENV["CLAUDE_PLUGIN_DATA"] = DATA
+ENV["REHEARSE_FRAME"] = "4"  # 5.0: plain `rehearse <task>` starts the new frame; these tests are the old one's
 
 
 def hook(payload, **env):

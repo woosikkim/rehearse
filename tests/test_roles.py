@@ -23,6 +23,7 @@ TMP = os.path.realpath(tempfile.mkdtemp(prefix="rehearse-roles-"))
 ENV = {k: v for k, v in os.environ.items()
        if not k.startswith(("CLAUDE_PLUGIN_OPTION_", "REHEARSE_", "EVAL_REHEARSE_"))}
 ENV["CLAUDE_PLUGIN_DATA"] = os.path.join(TMP, "plugin-data")
+ENV["REHEARSE_FRAME"] = "4"  # 5.0: plain `rehearse <task>` starts the new frame; these tests are the old one's
 KINDS, HALVES = ("fix", "build"), ("look", "build")
 
 
@@ -76,7 +77,7 @@ try:
     # (a) every instruction file the hook names exists, and every plugin path an instruction file names
     src = open(HOOK, encoding="utf-8").read()
     names = set(re.findall(r'instruction\("([\w.-]+\.md)"\)', src))
-    assert names == {"manager.md", "worker.md", "director.md", "review.md"}, names
+    assert names == {"manager.md", "worker.md", "director.md", "review.md", "try.md"}, names
     assert 'instruction("%s-%s.md" % (kind, half))' in src  # the worker's half: kind fix|build, phase look|build
     names |= {"%s-%s.md" % (k, h) for k in KINDS for h in HALVES}
     for name in sorted(names):

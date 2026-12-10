@@ -39,6 +39,7 @@ import urllib.parse
 PLUGIN = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(PLUGIN, "hooks"))
 import ending as E  # noqa: E402
+import frame5 as F5  # noqa: E402
 import gates as G  # noqa: E402
 import log as L  # noqa: E402
 import state as S  # noqa: E402
@@ -111,21 +112,6 @@ def baseline(s, tests):
     note = E.could_not_start(rc, both)
     tail = "\n".join([ln for ln in both.splitlines() if ln.strip()][-20:])
     return {"cmd": cmd, "note": note} if note else {"cmd": cmd, "rc": rc, "tail": tail}
-
-
-def sources(s):
-    # a `rehearse ending` or `rehearse run` step echoes the expected values, so it can never be a source for them;
-    # judged by the result kind the logger recorded, so the command's spelling ($R ending, a path) does not matter
-    steps = {r["step"]: r.get("out", "") for r in L.records(s["run_folder"])
-             if "step" in r and r.get("result") not in ("ending", "run")}
-    fixtures = {}
-    for name in s.get("fixtures", []):
-        try:
-            with open(os.path.join(s["run_folder"], "fixtures", name), encoding="utf-8", errors="replace") as f:
-                fixtures[name] = f.read()
-        except OSError:
-            pass
-    return {"request": "\n".join([s.get("request") or ""] + s.get("prompts", [])), "steps": steps, "fixtures": fixtures}
 
 
 def cmd_plan(s, argv):
@@ -216,7 +202,7 @@ def cmd_ending(s, argv):
         print("every --expect needs its own --cite")
         return res(ok=False, error="every --expect needs its own --cite")
     exps = [{"requirement": r, "check": c, "value": v, "cite": cite} for (r, c, v), cite in zip(a.expect, a.cite)]
-    problems = E.validate(exps, sources(s))
+    problems = E.validate(exps, E.sources(s))
     # a judgment call (is X a tool? does Y count?) names the expectation it decides; the manager puts it to the
     # user as its own question at confirmation, never as one line among the checks
     problems += ["--call %r: no --expect has that requirement" % r for r, _ in a.call
@@ -425,6 +411,71 @@ def cmd_irreversible(s, argv):
     return result(s["run_id"], "irreversible", ok=True, rc=rc, stdout=clip(out, 2000), stderr=clip(err, 2000))
 
 
+def cmd_result(s, argv):
+    """The real result of the try, one row per item: each value word for word in its cited source (a regex matches
+    it). A new result replaces the old one; the hook records it."""
+    ap = argparse.ArgumentParser(prog="rehearse result")
+    ap.add_argument("--expect", nargs=3, action="append", required=True, metavar=("WHAT", "CHECK", "VALUE"))
+    ap.add_argument("--cite", action="append", default=[])
+    try:
+        a = ap.parse_args(argv)
+    except SystemExit:
+        return result(s["run_id"], "result", ok=False, error="bad arguments: --expect '<what>' <check> '<value>' "
+                                                              "--cite <source> ...")
+    rows = [{"requirement": w, "check": c, "value": v, "cite": cite} for (w, c, v), cite in zip(a.expect, a.cite)]
+    why = F5.refused(s, "result", rows=rows) if len(a.cite) == len(a.expect) else "every --expect needs its own --cite"
+    if why:
+        print("result refused: " + why)
+        return result(s["run_id"], "result", ok=False, error=why)
+    print(F5.table(rows) + "\n\nshow the user this table and ask once: is this the result you want?")
+    return result(s["run_id"], "result", ok=True, rows=rows)
+
+
+def cmd_yes(s, argv):
+    """The user's yes to the result, as their whole message; --once ends the job as done by hand."""
+    ap = argparse.ArgumentParser(prog="rehearse yes")
+    ap.add_argument("--says")
+    ap.add_argument("--once", action="store_true")
+    try:
+        a = ap.parse_args(argv)
+    except SystemExit:
+        return result(s["run_id"], "yes", ok=False, error="bad arguments: --says '<the user's whole message>' [--once]")
+    why = F5.refused(s, "yes", a.says)
+    if why:
+        print(why)
+        return result(s["run_id"], "yes", ok=False, error=why)
+    print("yes recorded: " + ("the job ends as done by hand" if a.once else "edits open for the build"))
+    return result(s["run_id"], "yes", ok=True, says=a.says, once=a.once)
+
+
+def cmd_check(s, argv):
+    """Check A runs the command from the root as `rehearse run` runs an ending and judges every row of the result;
+    check B finds each part in a listed script and in its cited step. Both pass: the hook records the check."""
+    ap = argparse.ArgumentParser(prog="rehearse check")
+    ap.add_argument("--run")
+    for name in ("--script", "--part", "--cite"):
+        ap.add_argument(name, action="append", default=[])
+    try:
+        a = ap.parse_args(argv)
+    except SystemExit:
+        return result(s["run_id"], "check", ok=False, error="bad arguments: --run '<cmd>' --script <file> "
+                                                             "--part '<text>' --cite step:S<n> ...")
+    c = {"cmd": a.run, "scripts": a.script, "parts": [{"text": t, "cite": x} for t, x in zip(a.part, a.cite)]}
+    why = F5.refused(s, "check", check=c) if len(a.part) == len(a.cite) else "every --part needs its own --cite"
+    if why:
+        print("check refused: " + why)
+        return result(s["run_id"], "check", ok=False, error=why)
+    run = run_ending(dict(s, ending={"cmd": a.run, "expectations": s["result"]["rows"]}))
+    failed = ["row %r is not in what the command printed" % r["requirement"] for r in run["results"] if not r["passed"]]
+    if run["rc"] != 0:  # unknown is never passed
+        failed.append("the command " + ("timed out after %ds" % TIMEOUT if run["rc"] is None else
+                                        "exited with %d" % run["rc"]))
+    failed += F5.untraced(s, c)
+    print("check failed:\n" + "\n".join(failed) if failed else
+          "check passed: A %d rows, B %d parts" % (len(run["results"]), len(c["parts"])))
+    return result(s["run_id"], "check", ok=not failed, a=sum(r["passed"] for r in run["results"]), **c)
+
+
 def cmd_feedback(argv):
     """After-job feedback, from any session on the machine: dated lines kept beside the job's file in the plugin
     data folder (<run id>.feedback.jsonl), where every job of every project lives. The job file itself is not touched."""
@@ -470,7 +521,8 @@ def main():
     global FOLDER
     cmds = {"plan": cmd_plan, "ending": cmd_ending, "run": cmd_run, "fetch": cmd_fetch, "job": cmd_job,
             "wait": cmd_wait, "wrong": cmd_wrong, "stage": cmd_stage, "tried": cmd_tried,
-            "review": cmd_review, "failed": cmd_failed, "irreversible": cmd_irreversible, "feedback": None}
+            "review": cmd_review, "failed": cmd_failed, "irreversible": cmd_irreversible, "feedback": None,
+            "result": cmd_result, "yes": cmd_yes, "check": cmd_check}
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
         print(__doc__)
         return result(None, "usage", ok=False)
@@ -482,6 +534,11 @@ def main():
         print("no active rehearse job in this directory or above it")
         return result(None, kind, ok=False, error="no run")
     FOLDER = s["run_folder"]
+    if kind in (("plan", "ending", "run", "wait", "wrong", "tried", "review", "failed", "irreversible")
+                if s.get("frame") == 5 else ("result", "yes", "check")):  # 5.0: each frame has its own commands
+        why = "rehearse %s is not a command of this job; rehearse job shows its next step" % kind
+        print(why)
+        return result(s["run_id"], kind, ok=False, error=why)
     cmds[kind](s, sys.argv[2:])
 
 

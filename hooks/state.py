@@ -17,12 +17,17 @@ import secrets
 import time
 
 ENDED = ("done.cancelled", "done.not_fixed")
-LOCKED = ("goal", "job-confirm", "look", "confirm", "wait")  # edits of project files and declared outputs refused
+QUESTION = re.compile(r"？|\?(?![A-Za-z0-9_])")  # a typed question; the `?` inside a pasted web address does not count
+LOCKED = ("goal", "job-confirm", "look", "confirm", "wait", "try")  # edits of project files and declared outputs refused
 WAIT = ("goal", "job-confirm", "confirm", "wait")  # where a manager may stop when someone can answer: it waits
 NO_LOOK = ("no look step since edits were locked again: take one (a stage step into project code, or rehearse "
            "fetch; file://<path> for a draft or CSV), then register")
 GOAL_ITEMS = ("purpose", "deliverable", "done", "out_of_scope")
 NEXT = {"judge": "wait for the director's verdict",
+        "try": "do the job by hand on a small amount, then rehearse result; show the user its table and ask once",
+        "make": "write the script from the noted steps, then rehearse check",
+        "check": "start the rehearse:checker agent; it is not built yet: rehearse stop ends the job",
+        "end.by_hand": "the job is done by hand: show the user the report the plugin wrote, then end the turn",
         "wait": "give the solution-ready report and ask the user once (give what is needed / these checks are wrong / "
                 "redo this stage / stop here, which ends the whole rehearse job), then record the answer: rehearse "
                 "wait --resume --says '<words>' | --correct --says '<words>' | --change --confirmed | --stop-here",

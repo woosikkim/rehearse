@@ -1,0 +1,438 @@
+"""Self-check for the 5.0 frame, step 1: the routing, the locked try, the result, the user's yes, the turn end.
+
+    python3 tests/test_frame5.py
+
+Drives hooks/rehearse_hook.py and bin/rehearse as subprocesses with Claude Code-shaped payloads in scratch
+projects under a temp dir, CLAUDE_PLUGIN_DATA pointed there. No model calls. Each block prints "<name>: ok".
+"""
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HOOK = os.path.join(ROOT, "hooks", "rehearse_hook.py")
+BIN = os.path.join(ROOT, "bin", "rehearse")
+sys.path.insert(0, os.path.join(ROOT, "hooks"))
+import fingerprint as F  # noqa: E402
+import log as L  # noqa: E402
+
+TMP = os.path.realpath(tempfile.mkdtemp(prefix="rehearse-f5-"))
+DATA = os.path.join(TMP, "plugin-data")
+ENV = {k: v for k, v in os.environ.items()
+       if not k.startswith(("CLAUDE_PLUGIN_OPTION_", "REHEARSE_", "EVAL_REHEARSE_"))}
+ENV["CLAUDE_PLUGIN_DATA"] = DATA
+ENV["PATH"] = os.path.dirname(BIN) + os.pathsep + ENV.get("PATH", "")  # a bare `rehearse` is this copy
+HEADLESS = {"REHEARSE_HEADLESS": "1"}
+ITEMS = "apple 3\npear 5\n"
+ENDED = "end.by_hand"  # a job that ended by hand, until its turn ends
+RESULT = ["result", "--expect", "apples", "contains", "apple 3", "--cite", "step:S1"]
+
+
+def hook(payload, env=None):
+    r = subprocess.run([sys.executable, HOOK], input=json.dumps(payload), text=True, capture_output=True,
+                       env=dict(ENV, **(env or {})))
+    assert r.returncode == 0 and not r.stderr and "hook error" not in r.stdout, (r.returncode, r.stderr, r.stdout)
+    return json.loads(r.stdout) if r.stdout.strip() else None
+
+
+def text(out):
+    return json.dumps(out, ensure_ascii=False) if out else ""
+
+
+def denied(out):
+    return bool(out) and out.get("hookSpecificOutput", {}).get("permissionDecision") == "deny"
+
+
+def blocked(out, words=""):
+    return bool(out) and out.get("decision") == "block" and words in out["reason"]
+
+
+def ctx(out):
+    return (out or {}).get("hookSpecificOutput", {}).get("additionalContext", "")
+
+
+class Proj:
+    n = 0
+
+    def __init__(self, files=None, start="rehearse list the items in items.txt", env=None):
+        Proj.n += 1
+        self.sid = "f5-session-%d" % Proj.n
+        self.root = tempfile.mkdtemp(dir=TMP)
+        for rel, body in dict({"main.py": "print(1)\n", "items.txt": ITEMS}, **(files or {})).items():
+            with open(self.j(rel), "w") as f:
+                f.write(body)
+        for a in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "start"]):
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=self.root,
+                           capture_output=True, check=True)
+        self.out = self.prompt(start, env)
+
+    def j(self, *p):
+        return os.path.join(self.root, *p)
+
+    def ev(self, event, who=None, **kw):
+        return hook(dict(hook_event_name=event, session_id=self.sid, cwd=self.root, **kw, **(who or {})))
+
+    def prompt(self, t, env=None):
+        return hook(dict(hook_event_name="UserPromptSubmit", session_id=self.sid, cwd=self.root, prompt=t), env)
+
+    def pre(self, tool, who=None, **tin):
+        return self.ev("PreToolUse", who, tool_name=tool, tool_input=tin)
+
+    def bash(self, cmd, stdout=""):
+        return self.ev("PostToolUse", tool_name="Bash", tool_input={"command": cmd},
+                       tool_response={"stdout": stdout, "stderr": "", "interrupted": False})
+
+    def rehearse(self, *args):
+        """Run the command for real; the hook sees its output."""
+        r = subprocess.run([sys.executable, BIN, *args], cwd=self.root, capture_output=True, text=True, env=ENV)
+        assert r.returncode == 0, r.stderr
+        return r.stdout, self.bash(shlex.join(["rehearse", *args]), r.stdout)
+
+    def fake(self, kind, **kw):
+        """A REHEARSE-RESULT line no command wrote: the hook must judge it by the same rule."""
+        return self.bash("rehearse " + kind, "REHEARSE-RESULT " + json.dumps(dict(run=self.state()["run_id"],
+                                                                                kind=kind, **kw)))
+
+    def ask(self, answer):
+        return self.ev("PostToolUse", tool_name="AskUserQuestion", tool_input={"questions": []},
+                       tool_response={"questions": [], "answers": {"Is this the result you want?": answer}})
+
+    def stop(self):
+        return self.ev("Stop", stop_hook_active=False)
+
+    def state(self):
+        d = os.path.join(DATA, "sessions", self.sid)
+        names = sorted(n for n in os.listdir(d) if n.endswith(".json")) if os.path.isdir(d) else []
+        return json.load(open(os.path.join(d, names[-1]))) if names else None
+
+    def phase(self):
+        return self.state()["phase"]
+
+    def tried(self):
+        """The try: one direct command whose real output is the result's source (step S1)."""
+        self.bash("cat items.txt", ITEMS)
+        return self.rehearse(*RESULT)
+
+
+try:
+    # 1. routing at activation
+    p = Proj()
+    assert p.state()["frame"] == 5 and p.phase() == "try" and ctx(p.out).startswith("You are running a rehearse job")
+    for words, mode in (("long", "ask"), ("auto", "auto"), ("long auto", "auto")):
+        q = Proj(start="rehearse %s fix it" % words)
+        s = q.state()
+        assert "frame" not in s and s["phase"] == "goal" and s["task"] == "fix it" and s["mode"] == mode, (words, s)
+    q = Proj(start="rehearse max fix it")
+    assert q.state() is None and "max is reserved" in q.out["systemMessage"]
+    q = Proj(start="rehearse fix it", env={"REHEARSE_FRAME": "4"})
+    assert "frame" not in q.state() and q.phase() == "goal" and "rehearse:director" in ctx(q.out)
+    q = Proj(start="rehearse: long story short")
+    assert q.state()["frame"] == 5 and q.state()["task"] == "long story short"
+    for task in ("long-running export times out", "auto-complete the form", "max-flow solver"):  # a word, not a mode
+        q = Proj(start="rehearse " + task)
+        assert q.state() and q.state().get("frame") == 5 and q.state()["task"] == task, (task, q.state())
+    for prompt, old in (("/rehearse long build it", True), ("/rehearse:rehearse auto build it", True),
+                        ("/rehearse build it", False)):
+        s = Proj(start=prompt).state()
+        assert s["task"] == "build it" and ("frame" not in s) == old and s["phase"] == ("goal" if old else "try"), prompt
+    q = Proj(start="rehearse auto long build it")
+    assert "frame" not in q.state() and q.state()["task"] == "build it" and q.state()["mode"] == "auto"
+    print("routing: plain is the new job in try; long, auto and the setting 4 the old job; max refused; the colon "
+          "form reads no word: ok")
+
+    # 2. in try
+    p = Proj()
+    for out in (p.pre("Edit", file_path=p.j("main.py")), p.pre("Bash", command="echo x >> main.py")):
+        assert denied(out) and "edits are locked until the user's yes" in text(out) and "ending" not in text(out), out
+    assert denied(p.pre("Write", file_path=os.path.join(p.state()["run_folder"], "report.md"), content="x"))
+    scratch = os.path.join(TMP, "scratch")
+    os.makedirs(scratch)
+    assert p.pre("Write", file_path=os.path.join(scratch, "helper.py"), content="X = 1\n") is None
+    with open(os.path.join(scratch, "helper.py"), "w") as f:
+        f.write("X = 1\n")
+    out = p.pre("Bash", command="python3 %s/helper.py" % scratch)
+    assert denied(out) and "may not run while edits are locked" in text(out), out
+    p.rehearse("stage", "start")
+    for step in ("import sys", "sys.path.insert(0, %r)" % scratch):
+        assert "refused" not in p.rehearse("stage", "step", step)[0]
+    so, _ = p.rehearse("stage", "step", "import helper")
+    assert "refused: written during this rehearsal" in so, so
+    for kind in ("rehearse:director", "rehearse:worker", "rehearse:reviewer"):
+        assert denied(p.pre("Agent", subagent_type=kind, description="x", prompt="go")), kind
+    for cmd in ("plan", "ending", "run", "wait", "wrong", "tried", "review", "failed", "irreversible"):
+        assert "rehearse %s is not a command of this job" % cmd in p.rehearse(cmd)[0], cmd
+    q = Proj(start="rehearse long fix it")
+    for cmd in ("result", "yes", "check"):
+        assert "rehearse %s is not a command of this job" % cmd in q.rehearse(cmd)[0], cmd
+    p.ev("PostToolUse", tool_name="WebSearch", tool_input={"query": "q"}, tool_response={"content": "r"})
+    p.ev("SubagentStop", {"agent_type": "general-purpose", "agent_id": "g1"}, last_assistant_message="x")
+    p.ev("PostToolUse", tool_name="Agent", tool_input={"subagent_type": "general-purpose"}, tool_response="x")
+    assert "phase try" in p.rehearse("job")[0] and "phase try" in p.prompt("rehearse job")["systemMessage"]
+    steps = [r for r in L.records(p.state()["run_folder"]) if "step" in r]
+    assert [r["step"] for r in steps] == ["S%d" % i for i in range(1, len(steps) + 1)], steps
+    assert {r["phase"] for r in steps} == {"try"} and steps[-2]["tool"] == "WebSearch" and steps[-1]["result"] == "job"
+    print("try: code locked until the yes, report.md the plugin's; a created file may not run, also through the "
+          "stage; every command a step; old agents and commands refused, new ones in an old job: ok")
+
+    # 3. the result
+    p = Proj()
+    p.bash("cat items.txt", ITEMS)
+    so = p.rehearse("result", "--expect", "apples", "contains", "apple 4", "--cite", "step:S1")[0]
+    assert "result refused" in so and "does not appear in step:S1" in so and "result" not in p.state(), so
+    assert "the check is equals, contains or regex" in p.rehearse(
+        "result", "--expect", "apples", "exit_code", "0", "--cite", "step:S1")[0]
+    so = p.rehearse("result", "--expect", "apples", "contains", "apple 3", "--cite", "step:S1",
+                    "--expect", "pears", "regex", r"pear \d+", "--cite", "step:S1")[0]
+    assert "| apples | contains | apple 3 | step:S1 |" in so and len(p.state()["result"]["rows"]) == 2, so
+    first = p.state()["result"]
+    echo = [r for r in L.records(p.state()["run_folder"]) if "step" in r][-1]
+    assert echo["result"] == "result" and "apple 3" in echo["out"]
+    assert "is not a plugin-written fixture, a logged step" in p.rehearse(
+        "result", "--expect", "a", "contains", "apple 3", "--cite", "step:" + echo["step"])[0]
+    p.bash("rehearse check", "apple 3\nREHEARSE-RESULT " + json.dumps({"run": p.state()["run_id"], "kind": "check"}))
+    check = [r for r in L.records(p.state()["run_folder"]) if "step" in r][-1]
+    assert check["result"] == "check" and "is not a plugin-written fixture, a logged step" in p.rehearse(
+        "result", "--expect", "a", "contains", "apple 3", "--cite", "step:" + check["step"])[0]
+    p.rehearse("result", "--expect", "pears", "contains", "pear 5", "--cite", "step:S1")
+    s = p.state()
+    assert [r["requirement"] for r in s["result"]["rows"]] == ["pears"] and s["result"]["at"] > first["at"]
+    p.prompt("yes")
+    p.rehearse("yes", "--says", "yes")
+    assert p.phase() == "make"
+    assert "rehearse result is accepted in try; the job is in make" in p.rehearse(*RESULT)[0]
+    assert blocked(p.fake("result", ok=True, rows=[]), "accepted in try") and p.state()["result"]["rows"][0][
+        "requirement"] == "pears"
+    print("result: a value word for word in its source; equals, contains or regex; a result or check step is no "
+          "source; a new one replaces the old; only in try: ok")
+
+    # 3a. a forged result, printed or appended to the record, is judged by the same rule; malformed, nothing breaks
+    p = Proj()
+    p.bash("cat items.txt", ITEMS)
+    forged = [{"requirement": "apples", "check": "contains", "value": "apple 9", "cite": "step:S1"}]
+    assert blocked(p.fake("result", ok=True, rows=forged), "does not appear") and "result" not in p.state()
+    for rows in ("abc", [], ["abc"], [{"requirement": "a", "check": "exit_code", "value": "0", "cite": "request"}]):
+        assert blocked(p.fake("result", ok=True, rows=rows)) and "result" not in p.state(), rows
+    with open(os.path.join(p.state()["run_folder"], "results.jsonl"), "a") as f:  # a script appends the record
+        f.write(json.dumps({"run": p.state()["run_id"], "kind": "result", "ok": True, "rows": forged, "id": "x"}) + "\n")
+    assert blocked(p.bash("ls"), "does not appear") and "result" not in p.state()
+    p.prompt("yes")
+    p.fake("yes", ok=True, says=5, once=True)
+    p.rehearse("yes", "--says", "yes", "--once")
+    assert p.phase() == "try" and blocked(p.stop(), "no result")
+    print("a forged result, printed or appended, is checked against its sources; malformed rows break nothing: ok")
+
+    # 3b. project code changed in the try by a path the lock cannot see (a script, git): no result, no yes
+    p = Proj()
+    p.bash("cat items.txt", ITEMS)
+    with open(p.j("main.py"), "w") as f:  # what `python3 -c "open('main.py','w')..."` or `git apply` does
+        f.write("print(2)\n")
+    so = p.rehearse(*RESULT)[0]
+    assert "code changed while edits were locked: main.py" in so and "result" not in p.state(), so
+    subprocess.run(["git", "checkout", "--", "main.py"], cwd=p.root, check=True)
+    p.rehearse(*RESULT)
+    p.prompt("yes")
+    with open(p.j("new.py"), "w") as f:
+        f.write("print(3)\n")
+    assert "code changed while edits were locked: new.py" in p.rehearse("yes", "--says", "yes", "--once")[0]
+    assert blocked(p.fake("yes", ok=True, says="yes", once=True), "new.py") and p.phase() == "try"
+    print("code changed in the try, the lock not seeing it: the result and the yes are refused, naming the files: ok")
+
+    # 4. the yes
+    p = Proj()
+    p.bash("cat items.txt", ITEMS)
+    assert "no result is registered" in p.rehearse("yes", "--says", "yes")[0]
+    p.prompt("yes, go on")
+    p.rehearse(*RESULT)
+    p.prompt("is that all of them?")
+    p.prompt("yes, that is what I want")
+    for says, why in (("yes, go on", "one whole message"), ("is that all of them?", "a question is not a yes"),
+                      ("yes", "one whole message")):
+        assert why in p.rehearse("yes", "--says", says)[0], says
+    assert blocked(p.fake("yes", ok=True, says="yes"), "one whole message") and p.phase() == "try"
+    assert denied(p.pre("Edit", file_path=p.j("main.py")))
+    p.rehearse("yes", "--says", "  yes, that is what I want ")
+    assert p.phase() == "make" and p.state()["yes"]["says"] == "yes, that is what I want"
+    assert p.pre("Edit", file_path=p.j("main.py")) is None
+    assert blocked(p.stop(), "the build has no passing check")
+    p.prompt("rehearse stop")
+    assert p.phase() == "done.cancelled" and p.stop() is None
+    p = Proj()
+    p.tried()
+    p.ask("yes, only this once")  # chosen in the question dialog
+    p.rehearse("yes", "--says", "yes, only this once", "--once")
+    s = p.state()
+    rf = s["run_folder"]
+    report = open(os.path.join(rf, "report.md")).read()
+    assert s["phase"] == ENDED and not s.get("closed") and report.startswith("done by hand: no script was built\n")
+    assert "yes, only this once" in report and s["request"] in report and "| apples | contains | apple 3 |" in report
+    outs = [p.pre("Write", file_path=os.path.join(rf, "report.md"), content="x"),  # the same turn: still the plugin's
+            p.pre("Edit", file_path=os.path.join(rf, "report.md")), p.pre("Bash", command="echo x >> %s/report.md" % rf)]
+    assert all(denied(o) for o in outs), outs
+    outs += [p.pre("Agent", subagent_type="rehearse:director", description="x", prompt="go"), p.bash("ls"),
+             p.ask("ok"), p.fake("result", ok=True, rows=[]), p.ev("SubagentStop", {"agent_type": "general-purpose"}),
+             p.ev("PostToolUse", tool_name="Edit", tool_input={"file_path": p.j("main.py")}, tool_response={})]
+    so = p.rehearse("job")[0] + p.rehearse(*RESULT)[0]
+    assert denied(outs[3]) and blocked(outs[6], "accepted in try; the job is in " + ENDED), outs
+    assert "write report.md" not in text(outs) + so and "accepted in try" in so, so
+    assert open(os.path.join(rf, "report.md")).read() == report
+    assert p.stop() is None and p.state()["closed"]
+    assert p.prompt("rehearse stop") is None and p.phase() == ENDED and p.stop() is None
+    q = Proj()  # Esc right after --once: no Stop runs; the next prompt closes the ended job first
+    q.tried()
+    q.prompt("yes")
+    q.rehearse("yes", "--says", "yes", "--once")
+    first = q.state()["run_id"]
+    assert q.prompt("rehearse stop") is None and q.phase() == ENDED and q.state()["closed"]
+    q.prompt("rehearse list the pears")
+    assert q.state()["run_id"] != first and q.phase() == "try" and q.state()["task"] == "list the pears"
+    h = Proj(env=HEADLESS)
+    assert "nobody is there" in ctx(h.out)
+    h.tried()
+    h.rehearse("yes", "--once")
+    report = open(os.path.join(h.state()["run_folder"], "report.md")).read()
+    assert h.phase() == ENDED and h.state()["yes"]["says"] is None and "no person saw the result" in report
+    print("yes: a whole later message, typed or chosen, never a part, an earlier one or a question; edits open; "
+          "--once ends by hand with the plugin's report; headless marked: ok")
+
+    # 5. the user's no; 8. the turn end in try
+    p = Proj()
+    assert blocked(p.stop(), "no result is registered yet")
+    p.tried()
+    assert p.stop() is None
+    p.prompt("no, the pears are missing")
+    s = p.state()
+    assert s["phase"] == "try" and s.get("yes") is None and s["user_words"][-1]["text"] == "no, the pears are missing"
+    assert s["prompts"] == [] and p.stop() is None
+    h = Proj(env=HEADLESS)
+    h.tried()
+    assert blocked(h.stop(), "nobody is there to answer: rehearse yes")
+    print("turn end in try: refused with no result and headless with one waiting; the user's no is only words, the "
+          "job stays in try and the turn may end: ok")
+    # 6. rehearse check; 8. the turn end in make and in check
+    SCRIPT = "# the apple row of items.txt\nprint(open('items.txt').read().splitlines()[0])\n"
+
+    def building(script=SCRIPT):
+        """A job in make with its script: S1 is the try (cat items.txt), S2 the result, S3 the yes."""
+        b = Proj()
+        b.tried()
+        b.prompt("yes, go on")
+        b.rehearse("yes", "--says", "yes, go on")
+        open(b.j("count.py"), "w").write(script)
+        return b
+
+    def check(b, run="python3 count.py", scripts=("count.py",), parts=(("items.txt", "step:S1"),)):
+        args = ["check", "--run", run]
+        for x in scripts:
+            args += ["--script", x]
+        for x, cite in parts:
+            args += ["--part", x] + (["--cite", cite] if cite else [])
+        return b.rehearse(*args)[0]
+
+    def last_step(b):
+        return "step:S%d" % sum(1 for r in L.records(b.state()["run_folder"]) if "step" in r)
+
+    GOOD = dict(ok=True, cmd="python3 count.py", scripts=["count.py"], parts=[{"text": "items.txt", "cite": "step:S1"}],
+                a=1)
+    p = Proj()
+    p.tried()
+    open(p.j("count.py"), "w").write(SCRIPT)
+    assert "accepted in make; the job is in try" in check(p) and p.phase() == "try"
+    assert blocked(p.fake("check", **GOOD), "accepted in make") and p.phase() == "try"
+    print("check is refused outside make, also as a forged line: ok")
+
+    p = building()
+    for kw, why in ((dict(run="echo apple 3"), "nothing else; it starts echo"),
+                    (dict(run="python3 count.py; echo apple 3"), "nothing else; it starts"),
+                    (dict(run="python3 gone.py", scripts=("gone.py",)), "no such script: gone.py"),
+                    (dict(parts=(("items.txt", "step:S1"), ("pear", None))), "every --part needs its own --cite"),
+                    (dict(scripts=()), "one or more scripts")):
+        assert why in check(p, **kw), kw
+    assert p.phase() == "make" and "check" not in p.state()
+    print("check is refused unless --run starts only listed scripts, there is a script, each exists and each part "
+          "has its own cite: ok")
+
+    p = building("print('pear 5')  # items.txt\n")
+    so = check(p)
+    assert "FAIL  apples" in so and "check failed" in so and p.phase() == "make" and "check" not in p.state(), so
+    open(p.j("count.py"), "w").write("print('apple 3', flush=True)  # items.txt\nraise SystemExit(3)\n")
+    assert "the command exited with 3" in check(p) and p.phase() == "make"
+    open(p.j("count.py"), "w").write("print('apple 3', flush=True)  # items.txt\nimport time; time.sleep(4)\n")
+    ENV["REHEARSE_RUN_TIMEOUT"] = "1"
+    so = check(p)
+    del ENV["REHEARSE_RUN_TIMEOUT"]
+    assert "the command timed out after 1s" in so and p.phase() == "make" and "check" not in p.state(), so
+    print("check fails on a value of the result the command does not print, on a failed exit and on a timeout; the "
+          "job stays in make: ok")
+
+    p = building()
+    p.ev("PostToolUseFailure", tool_name="Bash", tool_input={"command": "head -1 items.txt"},
+         error="Exit code 1\nhead: items.txt: no such file")
+    failed = last_step(p)
+    p.bash("cat count.py", SCRIPT)
+    named = last_step(p)
+    for parts, why in (((("pear", "step:S1"),), "'pear' is in no listed script"),
+                       ((("splitlines", "step:S1"),), "'splitlines' is not in its step"),
+                       ((("items.txt", failed),), "cites a step that failed"),
+                       ((("splitlines", named),), "cites a step that names a listed script"),
+                       ((("apple", "step:S2"),), "cites no logged step"),
+                       ((("items.txt", "step:S99"),), "cites no logged step")):
+        so = check(p, parts=parts)
+        assert why in so and "check failed" in so, (parts, so)
+    assert p.phase() == "make" and "check" not in p.state()
+    print("check fails on a part missing from the scripts or from its step, and on a cited step that failed, names a "
+          "listed script, ran rehearse or was never logged: ok")
+
+    p = building()
+    assert p.pre("Bash", command="rehearse check --run x")["hookSpecificOutput"]["updatedInput"]["timeout"] == 600000
+    so = check(p)
+    c = p.state().get("check") or {}
+    assert "check passed" in so and p.phase() == "check" and c.get("cmd") == "python3 count.py", so
+    assert c["scripts"] == ["count.py"] and c["parts"] == [{"text": "items.txt", "cite": "step:S1"}]
+    assert c["a"] == 1 and c["b"] == 1 and c["fp"] == F.fingerprint(p.root)
+    assert c["sigs"] == {"count.py": F._sig(p.j("count.py"))} and len(c["sigs"]["count.py"]) == 40
+    assert "accepted in make; the job is in check" in check(p)
+    p = building("print('apple 3')\n")  # pure logic: no outside part
+    assert "check passed: A 1 rows, B 0 parts" in check(p, parts=()) and p.phase() == "check"
+    p = building()
+    p.bash("wc -l items.txt recount.py.bak", "2 items.txt")  # names count.py only inside a longer file name
+    assert "check passed" in check(p, parts=(("items.txt", last_step(p)),)) and p.phase() == "check"
+    print("check passes otherwise, with no part too, under the long Bash cap: command, scripts, parts, both counts, "
+          "the code fingerprint and each script's signature are recorded and the job is in check: ok")
+
+    p = building()
+    for bad, why in ((dict(parts=[{"text": "splitlines", "cite": "step:S1"}]), "is not in its step"),
+                     (dict(a=0), "check A did not pass every row"),
+                     (dict(cmd="echo apple 3"), "nothing else; it starts echo"),
+                     (dict(cmd=7, scripts="count.py", parts=None), "a check names the command"),
+                     (dict(parts=[{"text": 5, "cite": "step:S1"}]), "a check names the command")):
+        assert blocked(p.fake("check", **dict(GOOD, **bad)), why) and p.phase() == "make", bad
+    assert blocked(p.fake("check", **dict(GOOD, cmd="python3 count.py\u0000")), "could not be checked: ValueError")
+    os.chmod(p.j("count.py"), 0)
+    assert blocked(p.fake("check", **GOOD), "could not be checked: PermissionError")
+    os.chmod(p.j("count.py"), 0o644)
+    p.bash("ls")
+    assert blocked(p.stop(), "the build has no passing check yet") and p.phase() == "make"
+    print("a forged check line is judged again by the hook: its parts, its command and scripts, every row; a "
+          "malformed or unreadable one is refused and breaks nothing: ok")
+
+    p = building()
+    assert blocked(p.stop(), "the build has no passing check yet")
+    check(p)
+    assert blocked(p.stop(), "the check passed: start the rehearse:checker agent") and p.phase() == "check"
+    p.prompt("rehearse stop")
+    assert p.phase() == "done.cancelled" and p.stop() is None
+    print("turn end: refused in make without a passing check, and in check until the checker runs; rehearse stop "
+          "ends the job: ok")
+except BaseException:
+    log = os.path.join(DATA, "hook-errors.log")
+    if os.path.exists(log):
+        print("hook-errors.log:\n" + open(log).read()[-3000:])
+    raise
+finally:
+    shutil.rmtree(TMP, ignore_errors=True)
+
+print("frame5: all checks passed")

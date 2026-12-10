@@ -3,6 +3,7 @@ import json
 import os
 import re
 
+import log as L
 import provenance
 
 CHECKS = ("equals", "contains", "regex", "exit_code", "fixture_equals")
@@ -18,6 +19,21 @@ def cited_text(cite, sources):
     if cite.startswith("fixture:"):
         return sources.get("fixtures", {}).get(cite[8:])
     return None
+
+
+def sources(s):
+    # a `rehearse ending` or `rehearse run` step echoes the expected values, so it can never be a source for them;
+    # judged by the result kind the logger recorded, so the command's spelling ($R ending, a path) does not matter
+    steps = {r["step"]: r.get("out", "") for r in L.records(s["run_folder"])
+             if "step" in r and r.get("result") not in ("ending", "run", "result", "check")}
+    fixtures = {}
+    for name in s.get("fixtures", []):
+        try:
+            with open(os.path.join(s["run_folder"], "fixtures", name), encoding="utf-8", errors="replace") as f:
+                fixtures[name] = f.read()
+        except OSError:
+            pass
+    return {"request": "\n".join([s.get("request") or ""] + s.get("prompts", [])), "steps": steps, "fixtures": fixtures}
 
 
 def validate(expectations, sources):

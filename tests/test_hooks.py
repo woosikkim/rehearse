@@ -22,6 +22,7 @@ TMP = os.path.realpath(tempfile.mkdtemp(prefix="rehearse-test-"))
 DATA = os.path.join(TMP, "plugin-data")
 ENV = dict(os.environ, CLAUDE_PLUGIN_DATA=DATA)
 ENV.pop("REHEARSE_RUN_TIMEOUT", None)
+ENV["REHEARSE_FRAME"] = "4"  # 5.0: plain `rehearse <task>` starts the new frame; these tests are the old one's
 # a bare `rehearse` in a test command is this plugin's copy, whatever the shell that runs the tests carries on PATH
 ENV["PATH"] = os.path.dirname(BIN) + os.pathsep + ENV.get("PATH", "")
 

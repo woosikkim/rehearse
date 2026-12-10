@@ -21,6 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import findings as FD  # noqa: E402
 import fingerprint as F  # noqa: E402
+import frame5 as F5  # noqa: E402
 import gates as G  # noqa: E402
 import log as L  # noqa: E402
 import provenance as P  # noqa: E402
@@ -29,7 +30,7 @@ import state as S  # noqa: E402
 EDIT_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 AFFIRMATIVE = {"yes", "y", "ok", "correct", "confirmed", "네", "예", "응", "맞아", "맞아요", "네 맞아요"}
 ACTIVATE = re.compile(r"^(?:/rehearse(?::rehearse)?(?:\s+|$)|rehearse(?:\s*:\s*|\s+))(.*)$", re.I | re.S)
-LONG_RUN = re.compile(r"(?:^|[\s;&|(])(?:\S*rehearse|\$\w+)\s+(?:ending|run|stage\s+step)\b")
+LONG_RUN = re.compile(r"(?:^|[\s;&|(])(?:\S*rehearse|\$\w+)\s+(?:ending|run|stage\s+step|check)\b")
 BIN = os.path.join(os.path.dirname(HERE), "bin", "rehearse")
 BASH_CAP_MS = 600000  # Claude Code's largest Bash timeout; rehearse ending/run get it so a slow baseline is not cut off
 NEED_ENDING = "edits are locked: register and confirm an ending first"
@@ -38,7 +39,7 @@ WORKER = ("rehearse:worker",)
 REVIEWER = ("rehearse:reviewer",)  # fresh eyes on a stopped worker's log: reads and searches only
 # harness and other agents' messages that arrive as prompts: never the user's words (an agent's was stored as theirs once)
 WRAPPED = re.compile(r"<(?:task-notification|system-reminder|agent-message|teammate-message|cross-session-message)\b")
-QUESTION = re.compile(r"？|\?(?![A-Za-z0-9_])")  # a typed question; the `?` inside a pasted web address does not count
+QUESTION = S.QUESTION  # a typed question; the pattern lives in state.py, where bin/rehearse reads it too
 REPORT_LINES = ("fixed", "built, not verified against the real target", "not fixed")
 PLUGIN_FILES = ("results.jsonl", "state.json", "commands.jsonl", "log.md")  # the run folder's own records
 NOT_VERIFIED = re.compile(r"(?im)^[#*\s]*not verified\b")
@@ -78,7 +79,7 @@ def option(name, default):
             or os.environ.get("EVAL_REHEARSE_" + name) or default)
 
 
-MODE_WORDS = re.compile(r"^(?:(auto|max)\b\s*){1,2}(?=\S)", re.I)  # right after "rehearse", one of each, a task after
+MODE_WORDS = re.compile(r"^(?:(auto|max|long)\s+){1,2}(?=\S)", re.I)  # right after "rehearse", one of each, a task after
 
 
 def activation_mode(prompt, m):
@@ -374,6 +375,8 @@ def activation_snapshot(root):
 
 
 def on_prompt(p, sid):
+    if (S.current(sid) or {}).get("phase") == "end.by_hand":  # 5.0: a new prompt means its turn is over (Esc: no Stop)
+        F5.turn_end(S.current(sid))  # closes it
     prompt = str(p.get("prompt") or "").strip()
     if WRAPPED.match(prompt):  # a background agent's completion, delivered as a user message: not the user
         return None
@@ -394,7 +397,7 @@ def on_prompt(p, sid):
         return dict(context("UserPromptSubmit", msg), systemMessage=msg)
     if s and not s["phase"].startswith("done"):
         with S.locked(s) as cur:
-            msg = answer(cur, prompt)
+            msg = user_said(cur, prompt) if cur.get("frame") == 5 else answer(cur, prompt)
         return context("UserPromptSubmit", msg) if msg else None
     if rest is None:
         return None
@@ -410,8 +413,10 @@ def on_prompt(p, sid):
         return dict(context("UserPromptSubmit", "[rehearse] " + msg + " No job was started: do no work on the task, "
                                                 "and tell the user this line."), systemMessage=msg)
     s = S.new_run(sid, root, prompt, fp, mode, headless, task, websearch)
-    said = S.mode_text(s)
-    text = instruction("manager.md") + "\n[rehearse] job %s activated\n%s\ncommand: rehearse (if not on PATH: %s)" % (
+    typed = prompt[:len(prompt) - len(task)]  # the activation and the mode words activation_mode read before the task
+    f5 = not re.search(r"\b(?:long|auto)\b", typed, re.I) and option("FRAME", "5") != "4"  # 5.0: long and auto stay old
+    page, said = (instruction("try.md"), F5.start(s)) if f5 else (instruction("manager.md"), S.mode_text(s))
+    text = page + "\n[rehearse] job %s activated\n%s\ncommand: rehearse (if not on PATH: %s)" % (
         s["run_id"], said, BIN)
     return dict(context("UserPromptSubmit", text), systemMessage="rehearse is on — type `rehearse stop` to stop")
 
@@ -514,7 +519,7 @@ def spawn_director(s, tin):
 
 
 OWN_BIN = os.path.join(os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")), "bin", "rehearse")
-SUBCOMMANDS = r"(?:plan|ending|run|fetch|job|wait|wrong|irreversible|feedback|stage|tried|review|failed)\b"
+SUBCOMMANDS = r"(?:plan|ending|run|fetch|job|wait|wrong|irreversible|feedback|stage|tried|review|failed|result|yes|check)\b"
 
 
 def foreign_rehearse(command):
@@ -595,7 +600,9 @@ def on_pre(p, sid):
     # the plugin's own records in the run folder are written by the plugin only, in every phase, for any caller:
     # results.jsonl is what the hook reads, commands.jsonl is what citations cite, state.json is what bin reads
     # ponytail: edit tools and shell write targets only; a script opening the file for append is not seen
-    own = {os.path.realpath(os.path.join(s["run_folder"], n)) for n in PLUGIN_FILES}
+    own = {os.path.realpath(os.path.join(s["run_folder"], n))  # in a frame-5 job the plugin writes report.md too
+           for n in PLUGIN_FILES + (("report.md",) if s.get("frame") == 5 else ())}
+    need = "edits are locked until the user's yes" if s.get("frame") == 5 else NEED_ENDING
     if tool in EDIT_TOOLS:
         path = tin.get("file_path") or tin.get("notebook_path")
         if not path:
@@ -606,7 +613,7 @@ def on_pre(p, sid):
         if real in outs:
             return deny(s, "%s; %s is a declared output in the plan" % (NEED_ENDING, path))
         if locked and F.kind(s["root"], real):
-            return deny(s, "%s; %s is project code" % (NEED_ENDING, path))
+            return deny(s, "%s; %s is project code" % (need, path))
         if tool == "Write" and not os.path.exists(real):
             with S.locked(s) as cur:
                 cur["created"].append(real)
@@ -625,7 +632,7 @@ def on_pre(p, sid):
                 if t in outs:
                     return deny(s, "%s; this command writes the declared output %s" % (NEED_ENDING, t))
                 if F.kind(s["root"], t) == "code":
-                    return deny(s, "%s; this command writes the code file %s" % (NEED_ENDING, t))
+                    return deny(s, "%s; this command writes the code file %s" % (need, t))
         made = set()  # outputs of earlier segments of this same command (cc -o prog x.c && ./prog)
         created = set(s["created"])
         for seg in segs:
@@ -990,6 +997,8 @@ def apply_irreversible(cur, res, msgs):
 
 
 def apply_result(cur, res, msgs):
+    if cur.get("frame") == 5:  # first, so drain is covered too: no old apply ever sees a frame-5 job
+        return F5.apply(cur, res, msgs)
     kind = res.get("kind")
     if not res.get("ok") and kind in ("plan", "ending", "run", "wait", "wrong", "tried", "review", "failed",
                                       "irreversible"):
@@ -1355,6 +1364,9 @@ def on_stop(p, sid):
     with S.locked(s) as cur:
         if drain(cur, None):  # the manager's own results, if a hook call was missed: verified() reads them
             s = cur
+    if s.get("frame") == 5:
+        why = F5.turn_end(s)
+        return block(s, why, "stop blocked: " + why[:40]) if why else None
     ph = s["phase"]
     first, nv = report(s)
     # An honest give-up ends the job where nobody can answer: headless, or after the user chose "stop here".
