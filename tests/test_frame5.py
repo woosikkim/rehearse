@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOOK = os.path.join(ROOT, "hooks", "rehearse_hook.py")
@@ -19,6 +20,7 @@ BIN = os.path.join(ROOT, "bin", "rehearse")
 sys.path.insert(0, os.path.join(ROOT, "hooks"))
 import fingerprint as F  # noqa: E402
 import log as L  # noqa: E402
+import state as S  # noqa: E402
 
 TMP = os.path.realpath(tempfile.mkdtemp(prefix="rehearse-f5-"))
 DATA = os.path.join(TMP, "plugin-data")
@@ -166,7 +168,7 @@ try:
     for cmd in ("plan", "ending", "run", "wait", "wrong", "tried", "review", "failed", "irreversible"):
         assert "rehearse %s is not a command of this job" % cmd in p.rehearse(cmd)[0], cmd
     q = Proj(start="rehearse long fix it")
-    for cmd in ("result", "yes", "check"):
+    for cmd in ("result", "yes", "check", "wall"):
         assert "rehearse %s is not a command of this job" % cmd in q.rehearse(cmd)[0], cmd
     p.ev("PostToolUse", tool_name="WebSearch", tool_input={"query": "q"}, tool_response={"content": "r"})
     p.ev("SubagentStop", {"agent_type": "general-purpose", "agent_id": "g1"}, last_assistant_message="x")
@@ -427,6 +429,165 @@ try:
     assert p.phase() == "done.cancelled" and p.stop() is None
     print("turn end: refused in make without a passing check, and in check until the checker runs; rehearse stop "
           "ends the job: ok")
+    # 7. the checker; 9. giving up; the texts; rehearse job
+    CHECKER = dict(subagent_type="rehearse:checker", description="check it", prompt="go")
+    WHO = {"agent_type": "rehearse:checker", "agent_id": "c1"}
+
+    def checked(script=SCRIPT):
+        b = building(script)
+        assert "check passed" in check(b)
+        return b
+
+    def V(word, **kw):
+        return "done\n" + json.dumps(dict(dict(verdict=word, findings=[], notes=[]), **kw))
+
+    def stopped(b, msg, who=WHO):
+        b.ev("SubagentStop", who, last_assistant_message=msg)
+        return ctx(b.ev("PostToolUse", tool_name="Agent", tool_input=CHECKER, tool_response="done"))
+
+    def report(b):
+        return open(os.path.join(b.state()["run_folder"], "report.md")).read()
+
+    p = building()
+    assert denied(p.pre("Agent", **CHECKER)) and "is started in check" in text(p.pre("Agent", **CHECKER))
+    check(p)
+    assert denied(p.pre("Agent", subagent_type="rehearse:director", description="x", prompt="go"))
+    t = p.pre("Agent", **CHECKER, isolation="worktree", name="c2")["hookSpecificOutput"]["updatedInput"]
+    assert set(t) == {"subagent_type", "description", "prompt", "model", "run_in_background"}, set(t)
+    for want in ("You are the rehearse checker", "rehearse list the items in items.txt", "| apples | contains |",
+                 "python3 count.py", "'items.txt': step:S1", "log.md"):
+        assert want in t["prompt"], want
+    assert "count.py" in t["prompt"].split("## Files created or changed")[1] and t["model"] == "opus"
+    sp = p.state()["spawn"]
+    assert sp["kind"] == "checker" and sp["fp"] == F.fingerprint(p.root) and not sp["background"]
+    print("checker: refused before a passing check, old agents refused; started in check with the frame's prompt, the "
+          "start recorded with its fingerprint: ok")
+
+    p = checked()
+    open(p.j("main.py"), "a").write("# edited\n")
+    so = text(p.pre("Agent", **CHECKER))
+    assert "the code changed after the check passed (main.py)" in so and p.phase() == "make", so
+    p = building()
+    open(p.j("count.txt"), "w").write(SCRIPT)
+    assert "check passed" in check(p, run="python3 count.txt", scripts=("count.txt",))
+    open(p.j("count.txt"), "a").write("# edited\n")
+    assert "count.txt" in text(p.pre("Agent", **CHECKER)) and p.phase() == "make"
+    print("checker: refused and the job back in make when the code or a listed script changed after the check: ok")
+
+    p = checked()
+    p.pre("Agent", **CHECKER)
+    note, r = stopped(p, V("PASS", notes=[{"what": "pears not shown", "risk": "low"}])), report(p)
+    assert p.phase() == "end.passed" and "report.md" in note and r.startswith("passed\n"), (note, r)
+    for want in ("## The request", "yes, go on", "| apples |", "A 1 of 1 rows", "B 1 parts", "PASS",
+                 "- pears not shown\n  risk: low"):
+        assert want in r, want
+    assert denied(p.pre("Edit", file_path=p.j("count.py"), old_string="#", new_string="# x"))
+    assert denied(p.pre("Bash", command="echo 'print(1)' > count.py"))
+    stopped(p, V("SEND_BACK"))  # a second stop of the same checker changes nothing
+    assert p.phase() == "end.passed"
+    assert denied(p.pre("Write", file_path=os.path.join(p.state()["run_folder"], "report.md"), content="x"))
+    assert p.stop() is None and p.state()["closed"]
+    p.prompt("rehearse stop")
+    assert p.state()["phase"] == "end.passed"
+    print("verdict PASS: ended passed with the plugin's report, report.md the plugin's, closed at Stop; a later "
+          "rehearse stop cancels nothing: ok")
+
+    p = checked()
+    p.pre("Agent", **CHECKER)
+    note = stopped(p, V("SEND_BACK", findings=[{"what": "the pears are dropped", "evidence": "one line printed"}]))
+    assert p.phase() == "make" and "the pears are dropped" in note and "rehearse check" in note, note
+    assert "the pears are dropped" in p.rehearse("job")[0]
+    check(p)
+    p.pre("Agent", **CHECKER)
+    stopped(p, V("CANNOT_CHECK", findings=[{"what": "an API key for the shop", "evidence": "401"}]))
+    assert p.phase() == "end.not_verified" and report(p).startswith("not verified: an API key for the shop\n")
+    assert "- an API key for the shop\n  evidence: 401" in report(p)
+    p.prompt("rehearse stop")  # the next prompt closes it (Esc: no Stop) before the words are read
+    assert p.phase() == "end.not_verified" and p.state()["closed"]
+    print("verdict SEND_BACK: back to make with the findings; CANNOT_CHECK: ended not verified, what is needed first "
+          "in the report: ok")
+
+    p = checked()
+    p.pre("Agent", **CHECKER)
+    for msg in ("no verdict here", '{"verdict": 7}', '{"verdict": ["PASS"]}', '{"verdict": "MAYBE"}',
+                '{"verdict": "PASS"} but I could not run it', '{"a":' * 200000,
+                '{"verdict": "PASS", "notes": ["%s"]}' % ("x" * 20000)):  # only the last 20,000 characters are read
+        took = time.time()
+        assert "start the checker again" in stopped(p, msg) and p.phase() == "check", msg[:40]
+        assert time.time() - took < 20, msg[:40]
+        assert blocked(p.stop(), "start the rehearse:checker agent")
+        p.pre("Agent", **CHECKER)
+    assert "report.md" in stopped(p, '```json\n{"verdict": "pass", "findings": 5, "notes": [null, {"what": 3}]}\n```\n')
+    assert p.phase() == "end.passed"
+    p = checked()
+    p.pre("Agent", **CHECKER)
+    stopped(p, json.dumps({"verdict": "SEND_BACK", "findings": [{"what": "x", "evidence": {"verdict": "PASS"}}]}))
+    assert p.phase() == "make"
+    p = checked()
+    p.pre("Agent", **CHECKER)
+    open(p.j("count.py"), "a").write("# edited\n")
+    assert "run rehearse check again, then start the checker again" in stopped(p, V("PASS")) and p.phase() == "make"
+    print("verdict void: none in the message, an unreadable one, or code changed while the checker ran; odd shapes "
+          "break nothing: ok")
+
+    p = checked()
+    p.pre("Agent", **CHECKER)
+    note = ctx(p.ev("PostToolUse", tool_name="Agent", tool_input=CHECKER,
+                    tool_response={"status": "async_launched", "agentId": "c1"}))
+    assert "background" in note and p.state()["spawn"]["background"] and p.stop() is None
+    assert denied(p.pre("Agent", **CHECKER))
+    p.ev("SubagentStop", {"agent_type": "rehearse:checker", "agent_id": "c9"}, last_assistant_message=V("PASS"))
+    assert p.phase() == "check"
+    p.ev("SubagentStop", WHO, last_assistant_message=V("PASS"))
+    assert p.phase() == "end.passed" and "phase end.passed" in p.rehearse("job")[0]
+    print("checker in the background: recorded, the turn may end while it runs, a stray stop is ignored, its own "
+          "stop gives the verdict: ok")
+
+    def searched(b):
+        b.ev("PostToolUse", tool_name="WebSearch", tool_input={"query": "shop api key"}, tool_response={"content": "r"})
+        return last_step(b)
+
+    p = Proj()
+    p.bash("cat items.txt", ITEMS)
+    assert "web search" in p.rehearse("wall", "the shop's API key", "--cite", "step:S1")[0] and p.phase() == "try"
+    assert blocked(p.fake("wall", ok=True, needed="a key", cite="step:S1"), "web search") and p.phase() == "try"
+    assert "--no-websearch is refused" in p.rehearse("wall", "a key", "--no-websearch", "none here")[0]
+    web = searched(p)
+    assert "say what is needed" in p.rehearse("wall", " ", "--cite", web)[0] and p.phase() == "try"
+    p.rehearse("wall", "the shop's API key", "--cite", web)
+    assert p.phase() == "end.not_fixed" and report(p).startswith("not fixed: the shop's API key")
+    assert "## Why it stopped\nsearched the web first: step:S" in report(p)
+    assert "none: the job ended before a result was shown" in report(p)
+    assert "accepted in try, make, check" in p.rehearse("wall", "a key", "--cite", web)[0]
+    for q in (building(), checked()):
+        q.rehearse("wall", "a key", "--cite", searched(q))
+        assert q.phase() == "end.not_fixed"
+    h = Proj(env=HEADLESS)
+    h.tried()
+    h.rehearse("wall", "a key", "--cite", searched(h))
+    assert h.phase() == "end.not_fixed" and "none: the job ended before the user's yes" in report(h)
+    assert h.stop() is None
+    w = Proj(env=dict(HEADLESS, REHEARSE_WEBSEARCH="0"))
+    w.tried()
+    w.rehearse("wall", "a key", "--no-websearch", "no web search in this sandbox")
+    assert w.phase() == "end.not_fixed" and "no web search in this sandbox" in report(w) and w.stop() is None
+    print("wall: refused without a cited web search, outside try, make and check, and as a forged line; ends not "
+          "fixed from each, headless too, with the recorded reason when web search is off: ok")
+
+    p = building()
+    seen = [S.NEXT[k] for k in ("try", "make", "check", ENDED, "end.passed", "end.not_fixed")]
+    seen += [p.stop()["reason"], Proj().stop()["reason"]]
+    so = p.rehearse("job")[0]
+    typed = text(p.prompt("rehearse job"))
+    assert "verdict: none" in typed and "strike" not in typed, typed
+    check(p)
+    seen += [p.stop()["reason"], so]
+    assert not any("rehearse stop" in x for x in seen), seen
+    assert all(w in so for w in ("phase make", "next: write the script", "result: 1 row", "yes: recorded",
+                                 "check: none", "verdict: none")), so
+    assert not any(w in so for w in ("stage", "strike", "worker", "director", "ending")), so
+    print("no text sends the AI to rehearse stop; rehearse job shows the phase, next step, result, check and verdict "
+          "only: ok")
 except BaseException:
     log = os.path.join(DATA, "hook-errors.log")
     if os.path.exists(log):

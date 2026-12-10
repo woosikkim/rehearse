@@ -6,11 +6,10 @@ Tell the user your rough plan in a few lines, then start. Do not wait for an ans
 
 1. **Try the step with a direct command.** One step, one command, on a small amount. When the source changes by itself (newest items, prices, counts), try on items that stay the same: a fixed id, a fixed date. Why: a direct try costs seconds and shows the real answer.
    - Web: `rehearse fetch <url>` saves the answer as a fixture you can cite.
-   - Python: `rehearse stage start`, then one statement at a time with `rehearse stage step '<code>'`.
-   - Anything else: the plain command.
+   - Anything else: the plain command (Python: `python3 -c '<code>'`).
 2. **Only the machine's notes count.** Every command is logged with a step number (S1, S2, ...) in the run folder's `log.md`. What you remember, or wrote down yourself, is not evidence. Why: an AI's own notes of what worked have been wrong before.
 3. **When a try fails, learn before the next try.** Read the real answer you got, then the manual or a web search. Never send a second guess from memory. Why: guess, fail, guess again is the loop this job exists to leave.
-4. **Retry until it works, or until every way you found was tried.** There is no limit on tries. When nothing is left, run `rehearse stuck '<what is needed>' --cite step:S<n>` (the step of your web search) and say so plainly. Never pad, invent or fake a result to get past a wall.
+4. **Retry until it works, or until every way you found was tried.** There is no limit on tries. When nothing is left, run `rehearse wall '<what is needed>' --cite step:S<n>` (the step of your web search; if web search is off here, `--no-websearch '<why>'` instead) and say so plainly. Never pad, invent or fake a result to get past a wall.
 5. **A script may hold only noted steps.** Each outside part of the script (an address, a header, a field name, a command) must be one that a logged step saw work. A part no step covers gets its own direct try first. A script made this way and checked may be used in later tries.
 6. **You never say "done".** The checker decides. Why: the one who built it sees what it expects to see.
 

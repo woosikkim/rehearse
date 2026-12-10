@@ -283,6 +283,9 @@ def cmd_fetch(s, argv):
 
 
 def cmd_job(s, argv):
+    if s.get("frame") == 5:  # 5.0: only what means something in the new frame
+        print(F5.job_text(s))
+        return result(s["run_id"], "job", ok=True, phase=s["phase"])
     print(S.job_text(s))
     return result(s["run_id"], "job", ok=True, phase=s["phase"], stage=s.get("stage"), stages_passed=S.passed(s))
 
@@ -461,7 +464,7 @@ def cmd_check(s, argv):
         return result(s["run_id"], "check", ok=False, error="bad arguments: --run '<cmd>' --script <file> "
                                                              "--part '<text>' --cite step:S<n> ...")
     c = {"cmd": a.run, "scripts": a.script, "parts": [{"text": t, "cite": x} for t, x in zip(a.part, a.cite)]}
-    why = F5.refused(s, "check", check=c) if len(a.part) == len(a.cite) else "every --part needs its own --cite"
+    why = F5.refused(s, "check", line=c) if len(a.part) == len(a.cite) else "every --part needs its own --cite"
     if why:
         print("check refused: " + why)
         return result(s["run_id"], "check", ok=False, error=why)
@@ -474,6 +477,27 @@ def cmd_check(s, argv):
     print("check failed:\n" + "\n".join(failed) if failed else
           "check passed: A %d rows, B %d parts" % (len(run["results"]), len(c["parts"])))
     return result(s["run_id"], "check", ok=not failed, a=sum(r["passed"] for r in run["results"]), **c)
+
+
+def cmd_wall(s, argv):
+    """The AI's way out without a pass, and the headless exit: what is needed, after a logged web search (or the
+    recorded reason when web search is off). The job ends as not fixed; the hook writes the report."""
+    ap = argparse.ArgumentParser(prog="rehearse wall")
+    ap.add_argument("needed")
+    ap.add_argument("--cite")
+    ap.add_argument("--no-websearch", dest="reason")
+    try:
+        a = ap.parse_args(argv)
+    except SystemExit:
+        return result(s["run_id"], "wall", ok=False, error="bad arguments: rehearse wall '<what is needed>' "
+                                                             "--cite step:S<n>")
+    line = {"needed": a.needed, "cite": a.cite, "reason": a.reason}
+    why = F5.refused(s, "wall", line=line)
+    if why:
+        print("wall refused: " + why)
+        return result(s["run_id"], "wall", ok=False, error=why)
+    print("wall recorded: the job ends as not fixed")
+    return result(s["run_id"], "wall", ok=True, **line)
 
 
 def cmd_feedback(argv):
@@ -522,7 +546,7 @@ def main():
     cmds = {"plan": cmd_plan, "ending": cmd_ending, "run": cmd_run, "fetch": cmd_fetch, "job": cmd_job,
             "wait": cmd_wait, "wrong": cmd_wrong, "stage": cmd_stage, "tried": cmd_tried,
             "review": cmd_review, "failed": cmd_failed, "irreversible": cmd_irreversible, "feedback": None,
-            "result": cmd_result, "yes": cmd_yes, "check": cmd_check}
+            "result": cmd_result, "yes": cmd_yes, "check": cmd_check, "wall": cmd_wall}
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
         print(__doc__)
         return result(None, "usage", ok=False)
@@ -535,7 +559,7 @@ def main():
         return result(None, kind, ok=False, error="no run")
     FOLDER = s["run_folder"]
     if kind in (("plan", "ending", "run", "wait", "wrong", "tried", "review", "failed", "irreversible")
-                if s.get("frame") == 5 else ("result", "yes", "check")):  # 5.0: each frame has its own commands
+                if s.get("frame") == 5 else ("result", "yes", "check", "wall")):  # 5.0: each frame has its own commands
         why = "rehearse %s is not a command of this job; rehearse job shows its next step" % kind
         print(why)
         return result(s["run_id"], kind, ok=False, error=why)

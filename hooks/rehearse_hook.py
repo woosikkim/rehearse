@@ -375,7 +375,7 @@ def activation_snapshot(root):
 
 
 def on_prompt(p, sid):
-    if (S.current(sid) or {}).get("phase") == "end.by_hand":  # 5.0: a new prompt means its turn is over (Esc: no Stop)
+    if str((S.current(sid) or {}).get("phase")).startswith("end."):  # 5.0: a new prompt means its turn is over (Esc: no Stop)
         F5.turn_end(S.current(sid))  # closes it
     prompt = str(p.get("prompt") or "").strip()
     if WRAPPED.match(prompt):  # a background agent's completion, delivered as a user message: not the user
@@ -393,7 +393,7 @@ def on_prompt(p, sid):
         return {"systemMessage": "rehearse stopped (job %s cancelled)" % s["run_id"]}
     s = S.current(sid)
     if rest is not None and rest.lower() == "job":  # a status question, never a new job
-        msg = S.job_text(s) if s else "no active rehearse job"
+        msg = (F5.job_text if s.get("frame") == 5 else S.job_text)(s) if s else "no active rehearse job"
         return dict(context("UserPromptSubmit", msg), systemMessage=msg)
     if s and not s["phase"].startswith("done"):
         with S.locked(s) as cur:
@@ -519,7 +519,7 @@ def spawn_director(s, tin):
 
 
 OWN_BIN = os.path.join(os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")), "bin", "rehearse")
-SUBCOMMANDS = r"(?:plan|ending|run|fetch|job|wait|wrong|irreversible|feedback|stage|tried|review|failed|result|yes|check)\b"
+SUBCOMMANDS = r"(?:plan|ending|run|fetch|job|wait|wrong|irreversible|feedback|stage|tried|review|failed|result|yes|check|wall)\b"
 
 
 def foreign_rehearse(command):
@@ -602,7 +602,7 @@ def on_pre(p, sid):
     # ponytail: edit tools and shell write targets only; a script opening the file for append is not seen
     own = {os.path.realpath(os.path.join(s["run_folder"], n))  # in a frame-5 job the plugin writes report.md too
            for n in PLUGIN_FILES + (("report.md",) if s.get("frame") == 5 else ())}
-    need = "edits are locked until the user's yes" if s.get("frame") == 5 else NEED_ENDING
+    need = "edits are locked until the user's yes, and once the job has ended" if s.get("frame") == 5 else NEED_ENDING
     if tool in EDIT_TOOLS:
         path = tin.get("file_path") or tin.get("notebook_path")
         if not path:
@@ -1431,6 +1431,8 @@ def main():
         S.ensure_mirror(s)
     handler = {"UserPromptSubmit": on_prompt, "PreToolUse": on_pre, "PostToolUse": on_post,
                "PostToolUseFailure": on_post, "SubagentStop": on_subagent_stop, "Stop": on_stop}.get(p["hook_event_name"])
+    if s and s.get("frame") == 5 and (p.get("tool_name") == "Agent" or p["hook_event_name"] == "SubagentStop"):
+        handler = lambda p, sid: F5.agent(p, s, sys.modules[__name__])  # noqa: E731 (5.0: its own agent rules)
     out = handler(p, sid) if handler else None
     if out:
         print(json.dumps(out, ensure_ascii=False))
