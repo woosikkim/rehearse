@@ -179,7 +179,7 @@ This shows that the plugin behaves as designed on small cases. It is not a perfo
 
 ### How it was built
 
-I set the goals, made the design decisions and reviewed each revision. Claude Code, with oh-my-claudecode, wrote the code. The design went through ten plan revisions, with outside reviews, before any code was written. The design briefs are in [`docs/rehearse-v2-brief.md`](docs/rehearse-v2-brief.md) and [`docs/rehearse-v3-brief.md`](docs/rehearse-v3-brief.md).
+I set the goals, made the design decisions and reviewed each revision. Claude Code, with oh-my-claudecode, wrote the code. The design went through ten plan revisions, with outside reviews, before any code was written. The design briefs are in [`docs/rehearse-v2-brief.md`](docs/rehearse-v2-brief.md), [`docs/rehearse-v3-brief.md`](docs/rehearse-v3-brief.md) and [`docs/rehearse-v4-brief.md`](docs/rehearse-v4-brief.md).
 
 </details>
 

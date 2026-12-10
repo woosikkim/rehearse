@@ -3,15 +3,14 @@
 
     python3 tests/run_all.py
 
-Stdlib only. Scripts are run in this order when present: the v2 scripts first,
-then the 0.7 guard test while it still exists.
+Stdlib only. Scripts are run in this order when present.
 """
 import os
 import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPTS = ["test_hooks.py", "test_job.py", "test_roles.py", "test_stage.py", "test_director_checks.py", "test_stdlib_only.py", "test_guard.py"]
+SCRIPTS = ["test_hooks.py", "test_job.py", "test_roles.py", "test_stage.py", "test_director_checks.py", "test_stdlib_only.py"]
 
 failed = []
 for name in SCRIPTS:

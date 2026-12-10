@@ -96,15 +96,6 @@ def walk(root):
             yield os.path.relpath(os.path.join(d, f), root)
 
 
-def project_files(root):
-    """Every project-code path (both groups) relative to root."""
-    if in_git(root):
-        p = _git(root, "ls-files", "-co", "--exclude-standard", "-z", "--", ".")
-        rels = [r for r in (p.stdout.decode("utf-8", "replace").split("\0") if p else []) if r]
-        return [r for r in rels if not excluded(root, r)]
-    return [r for r in walk(root) if os.path.splitext(r)[1] in CODE_EXT | DATA_EXT]
-
-
 def fingerprint(root):
     root = os.path.realpath(root)
     files = {}

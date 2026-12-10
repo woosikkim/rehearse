@@ -33,7 +33,7 @@ for i, path in enumerate(files):
     try:
         spec.loader.exec_module(mod)
     except SystemExit:
-        pass  # hooks/guard.py is a shim that exits on import
+        pass
 inside = tuple(os.path.realpath(d) + os.sep for d in dirs)
 foreign = []
 for name, mod in list(sys.modules.items()):
