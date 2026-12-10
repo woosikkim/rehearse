@@ -1267,6 +1267,8 @@ try:
                                ("rehearse auto automate the export", "auto", "automate the export"),
                                ("rehearse Auto fix it", "auto", "fix it"),
                                ("/rehearse auto the task", "auto", "the task"),
+                               ("/rehearse:rehearse auto the task", "auto", "the task"),  # 4.0.1: its colon is no escape
+                               ("/rehearse:rehearse the task", "ask", "the task"),
                                ("rehearse: auto out the cache", "ask", "auto out the cache"),  # the colon form escapes
                                ("rehearse maximum coverage", "ask", "maximum coverage")):
         q = Proj({})
@@ -1277,6 +1279,20 @@ try:
     q = Proj({})
     out = q.prompt("rehearse max out the cache")  # max is reserved: no job, a one-line refusal
     assert q.state() is None and "max is reserved" in out["systemMessage"], out
+    q = Proj({"a.py": "x = 1\n"}, git=False)  # 4.0.1: the snapshot runs past its budget: no job, and a line says why
+    out = q.prompt("rehearse fix it", {"REHEARSE_START_BUDGET": "0.0001"})
+    assert q.state() is None and "too big to snapshot" in out["systemMessage"] and "No job was started" in ctx(out), out
+    q = Proj({"a.py": "x = 1\n"})  # the budget covers a slow `git status` too, and that git is told to take no lock
+    slow = os.path.join(TMP, "slowgit")
+    os.makedirs(slow)
+    with open(os.path.join(slow, "git"), "w") as f:  # a stand-in git: `status` notes the lock setting and hangs
+        f.write('#!/bin/sh\ncase " $* " in *" status "*) echo "$GIT_OPTIONAL_LOCKS" > "%s/locks"; exec sleep 30;; esac\n'
+                'exec "%s" "$@"\n' % (slow, shutil.which("git")))
+    os.chmod(os.path.join(slow, "git"), 0o755)
+    out = q.prompt("rehearse fix it", {"REHEARSE_START_BUDGET": "2", "PATH": slow + os.pathsep + ENV["PATH"]})
+    assert q.state() is None and "too big to snapshot" in out["systemMessage"], out
+    assert open(os.path.join(slow, "locks")).read().strip() == "0"  # a killed git status would leave .git/index.lock
+    print("a folder too big to snapshot within the budget starts no job and says so, a slow git status included: ok")
     q = Proj({})
     q.prompt("rehearse fix it", {"CLAUDE_PLUGIN_OPTION_MODE": "auto"})  # the setting picks the default
     assert q.state()["mode"] == "auto" and not q.state()["headless"]
@@ -1554,6 +1570,52 @@ try:
     assert blocked(out, "after the final pass") and p.state()["irreversible"]["ran"] is None
     print("plan calls and the irreversible OK: asked up front word for word, the confirmation waits for them; the "
           "step is refused in an ending, in any other command and before the final pass: ok")
+
+    p = Proj(dict(PUB))  # 4.0.1: the plan registered again keeps the answers the user gave, by the question's wording
+    p.prompt(REQ2)
+    p.rehearse(*PLAN2, *CALL, *IRR)
+    p.rehearse(*JOB_END)
+    p.ask_calls({"does a draft item count?": "yes it does", OKQ: "yes"})
+    p.rehearse(*PLAN2, *CALL, *IRR)
+    s = p.state()
+    assert [(c["answer"], c["by"]) for c in s["calls"]] == [("yes it does", "user"), ("yes", "user")], s["calls"]
+    assert s["irreversible"]["ok"] is True and s["irreversible"]["says"] == "yes", s["irreversible"]
+    p.rehearse(*PLAN2, "--call", "does a draft count at all?", "no", *IRR)  # a reworded question is open again
+    s = p.state()
+    assert [c["answer"] for c in s["calls"]] == [None, "yes"] and s["irreversible"]["ok"] is True, s["calls"]
+    p.rehearse(*PLAN2, *CALL, "--irreversible", "publish the draft", "python3 publish.py --all")  # another command: asked again
+    s = p.state()
+    assert [c["answer"] for c in s["calls"]] == [None, None] and s["irreversible"]["ok"] is None, s["calls"]
+    print("the plan registered again: an answer stays while the question's wording is the same, the OK with it: ok")
+
+    p = Proj(dict(PUB))  # 4.0.1: a typed question at a confirmation is conversation, never an answer
+    p.prompt(REQ2)
+    p.rehearse(*PLAN2, *CALL)
+    p.rehearse(*JOB_END)
+    out = p.prompt("what is the biggest one?")
+    s = p.state()
+    assert s["phase"] == "job-confirm" and s["calls"][0]["answer"] is None and s["job_confirmation"] is None, s["calls"]
+    assert "not a decision" in ctx(out) and "does a draft item count?" in ctx(out), out  # the call is named again
+    assert s["prompts"] == [] and s["user_words"][-1]["text"] == "what is the biggest one?"  # kept, but no source to cite
+    p.prompt("see https://example.com/list?page=2 and count both")  # the ? of a web address: an answer as before
+    assert p.state()["calls"][0]["answer"] == "see https://example.com/list?page=2 and count both"
+    for asked in ("이건 어떻게 확인했어?", "이거 맞아?그리고 세금은", "確認した？それで"):  # every call answered: still no confirmation
+        out = p.prompt(asked)
+        s = p.state()
+        assert s["phase"] == "job-confirm" and s["job_confirmation"] is None and "ask the confirmation again" in ctx(out), asked
+    out = p.ask("is that right?")  # an answer chosen or typed in the dialog is taken as before
+    assert p.state()["job_confirmation"]["affirmative"] is False
+    p.prompt("yes")
+    assert p.phase() == "look"
+    q = two_stage()
+    q.rehearse(*S1_END)
+    out = q.prompt("how did you check the price?")  # at a stage confirmation the stage does not go back to its look
+    s = q.state()
+    assert s["phase"] == "confirm" and s["confirmation"] is None and s["redo"] is None and "not a decision" in ctx(out), s["phase"]
+    assert s["prompts"][-1] == "how did you check the price?"  # citable as a typed non-yes here always was
+    q.prompt("ok, but check the tax too")  # a correction still goes back to the look
+    assert q.phase() == "look" and q.state()["redo"] == "ok, but check the tax too"
+    print("a typed question at a confirmation: nothing recorded, the stage stays; a correction and a yes as before: ok")
 
     p = Proj(dict(PUB, **{"main.py": prog(0)}))  # the OK'd step: once, after the final pass, through its own command
     p.prompt(REQ3)
@@ -2303,11 +2365,13 @@ try:
             exhaust_loop(q)
         before = q.state()
         assert before["phase"] == make, (make, before["phase"])
-        for wrapped in (NOTE, "  " + NOTE, "<system-reminder>x</system-reminder>"):
+        for wrapped in (NOTE, "  " + NOTE, "<system-reminder>x</system-reminder>",
+                        '<agent-message from="x-r9">\nRow 9 done\n</agent-message>',  # 4.0.1: another agent's message
+                        '<teammate-message teammate_id="t">done</teammate-message>'):
             assert q.prompt(wrapped) is None
         s = q.state()
-        assert (s["phase"], s["prompts"], s["redo"], s.get("stop_here")) == (
-            before["phase"], before["prompts"], before["redo"], before.get("stop_here")), make
+        assert (s["phase"], s["prompts"], s["redo"], s.get("stop_here"), s["user_words"]) == (
+            before["phase"], before["prompts"], before["redo"], before.get("stop_here"), before["user_words"]), make
     q = two_stage()
     q.rehearse(*S1_END)
     q.prompt("no")  # a typed no still goes back to look

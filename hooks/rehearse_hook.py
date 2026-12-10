@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import traceback
 import sys
 import time
@@ -35,7 +36,9 @@ NEED_ENDING = "edits are locked: register and confirm an ending first"
 DIRECTOR = ("rehearse:director",)  # agent_type is always namespaced (probes P16, P18d)
 WORKER = ("rehearse:worker",)
 REVIEWER = ("rehearse:reviewer",)  # fresh eyes on a stopped worker's log: reads and searches only
-WRAPPED = re.compile(r"<(?:task-notification|system-reminder)\b")  # harness messages that arrive as prompts
+# harness and other agents' messages that arrive as prompts: never the user's words (an agent's was stored as theirs once)
+WRAPPED = re.compile(r"<(?:task-notification|system-reminder|agent-message|teammate-message|cross-session-message)\b")
+QUESTION = re.compile(r"？|\?(?![A-Za-z0-9_])")  # a typed question; the `?` inside a pasted web address does not count
 REPORT_LINES = ("fixed", "built, not verified against the real target", "not fixed")
 PLUGIN_FILES = ("results.jsonl", "state.json", "commands.jsonl", "log.md")  # the run folder's own records
 NOT_VERIFIED = re.compile(r"(?im)^[#*\s]*not verified\b")
@@ -84,7 +87,7 @@ def activation_mode(prompt, m):
     confirm_ending=false and its spellings map to auto plus headless; `max` is reserved and starts no job."""
     rest = m.group(1).strip()
     words, task = set(), rest
-    if ":" not in prompt[:m.start(1)]:
+    if not prompt[:m.start(1)].rstrip().endswith(":"):  # `rehearse: <task>`; the colon in /rehearse:rehearse is not it
         mm = MODE_WORDS.match(rest)
         if mm:
             words = {w.lower() for w in re.findall(r"\b(auto|max)\b", rest[:mm.end()], re.I)}
@@ -297,7 +300,7 @@ def call_note(cur):
 def confirm_answer(cur, a, low):
     ph = cur["phase"]
     left = unanswered_calls(cur) if not S.headless(cur) else []
-    if left:  # a prompt while a call is open answers the first open call (a headless manager asks them in order)
+    if left:  # a prompt while a call is open answers the first open call, unless it is a question (see answer)
         record_call(cur, left[0], a)
         return "[rehearse] recorded as the answer to the judgment call %r; the confirmation is not asked yet. %s" % (
             left[0]["question"], call_note(cur))
@@ -338,6 +341,11 @@ def answer(cur, text, add=True):
     ph = cur["phase"]
     user_said(cur, a)  # rehearse wait needs a user answer recorded after the question arose, word for word
     if ph in ("job-confirm", "confirm"):
+        if add and QUESTION.search(a):  # typed (the dialog passes add=False): a question is not a decision (4.0.1)
+            if ph == "confirm":  # what a check may cite stays as it was: a typed non-yes here always joined the request
+                cur["prompts"].append(a)
+            return "[rehearse] a question from the user is not a decision, and no answer was recorded: answer it, then " + (
+                call_note(cur) if unanswered_calls(cur) else "ask the confirmation again")
         return confirm_answer(cur, a, low)
     if ph == "wait":  # the decision comes from `rehearse wait` (apply_wait), never from matching these words
         cur["notes"].append("wait answer: " + a)
@@ -345,6 +353,24 @@ def answer(cur, text, add=True):
     if add:
         cur["prompts"].append(a)
     return None
+
+
+class TooBig(Exception):  # not an OSError: fingerprint's own handlers must let it through
+    pass
+
+
+def activation_snapshot(root):
+    """The folder snapshot under one deadline, git calls included (4.0.1): Claude Code cancels this hook at 30 s
+    without a word, so past the budget no job starts and the user is told why."""
+    def stop(*_):
+        raise TooBig()
+    os.environ["GIT_OPTIONAL_LOCKS"] = "0"  # a `git status` killed at the deadline would leave .git/index.lock behind
+    signal.signal(signal.SIGALRM, stop)
+    signal.setitimer(signal.ITIMER_REAL, float(option("START_BUDGET", "20")))  # seconds; a slow drive can be given more
+    try:
+        return F.fingerprint(root)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
 
 
 def on_prompt(p, sid):
@@ -377,7 +403,13 @@ def on_prompt(p, sid):
     if refusal:
         return {"systemMessage": "rehearse: " + refusal}
     websearch = str(option("WEBSEARCH", "1")).strip().lower() not in ("0", "false", "no", "off")
-    s = S.new_run(sid, root, prompt, F.fingerprint(root), mode, headless, task, websearch)
+    try:
+        fp = activation_snapshot(root)
+    except TooBig:
+        msg = "rehearse did not start: this folder is too big to snapshot. Start in a smaller folder."
+        return dict(context("UserPromptSubmit", "[rehearse] " + msg + " No job was started: do no work on the task, "
+                                                "and tell the user this line."), systemMessage=msg)
+    s = S.new_run(sid, root, prompt, fp, mode, headless, task, websearch)
     said = S.mode_text(s)
     text = instruction("manager.md") + "\n[rehearse] job %s activated\n%s\ncommand: rehearse (if not on PATH: %s)" % (
         s["run_id"], said, BIN)
@@ -663,16 +695,21 @@ def apply_plan(cur, res, msgs):
         cur["stages"][n - 1] = res["stages"][0]
         msgs.append("stage %d changed in the plan" % n)
         return False
+    kept = {c["question"]: c for c in cur.get("calls") or [] if c.get("by") == "user"}  # the plan registered again:
+    # an answer the user gave stays while the question's wording is the same (4.0.1; they were asked three times)
     cur.update(goal=res["goal"], assumptions=res["assumptions"], blockers=res["blockers"], stages=res["stages"],
                stages_from="request" if res.get("from_request") else "manager", job_ending=None,
                job_confirmation=None, confirm_return=None,
-               calls=[dict(c, answer=None, by=None, at=None) for c in res.get("calls") or []],
+               calls=[dict(c, **{k: (kept.get(c["question"]) or {}).get(k) for k in ("answer", "by", "at")})
+                      for c in res.get("calls") or []],
                irreversible=dict(res["irreversible"], ok=None, says=None, ran=None) if res.get("irreversible") else None)
     if cur["irreversible"]:  # the OK is asked up front as a call of its own; its yes is the OK, recorded word for word
         cur["calls"].append({"kind": "irreversible", "taken": "no: left for you",
                              "question": "May the irreversible step run once after the final pass: %s (command: %s)? "
                                          "It cannot be undone." % (cur["irreversible"]["what"], cur["irreversible"]["cmd"]),
                              "answer": None, "by": None, "at": None})
+        if cur["calls"][-1]["question"] in kept:  # the same step and command: the OK follows the answer kept
+            record_call(cur, cur["calls"][-1], kept[cur["calls"][-1]["question"]]["answer"])
     for k, g in (res["goal"] or {}).items():
         if g.get("source") == "assumed":
             chosen(cur, "goal item %s" % k, g.get("text"), "assumed: the request is silent and nobody was asked")

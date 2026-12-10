@@ -43,7 +43,7 @@ rehearse auto the same, asking me everything up front and nothing after
 
 A mode word is read only right after `rehearse`. For a task that begins with such a word, write `rehearse: <task>`. (`max` is reserved for a later release.)
 
-You'll see `rehearse is on — type rehearse stop to stop`. You can end the job at any time by typing `rehearse stop`, or by choosing **stop here and write the report** when you are asked a question.
+You'll see `rehearse is on — type rehearse stop to stop`. Start in the project's own folder: in a folder too big to snapshot in 20 seconds, rehearse says so and starts no job. You can end the job at any time by typing `rehearse stop`, or by choosing **stop here and write the report** when you are asked a question.
 
 If your request already lists steps, those steps become the stages. If it names a tool or library you want used, the worker tries that first.
 

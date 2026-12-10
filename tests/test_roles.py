@@ -138,6 +138,11 @@ try:
     assert "goal items and assumptions" in m and "four goal items" in read("confirm.md")
     print("manager.md: the P1 and P4 rules: ok")
 
+    skill = open(os.path.join(ROOT, "skills", "rehearse", "SKILL.md"), encoding="utf-8").read()  # 4.0.1
+    assert "no new job was started: do no work on the task" in skill and "started a rehearse job" not in skill
+    assert "A typed message with a question mark" in read("confirm.md")
+    print("the skill page claims no job by itself; confirm.md says a typed question is not an answer: ok")
+
     # (d) the activation context names the required first line
     a = Job("fix").activation
     text = a["hookSpecificOutput"]["additionalContext"]
