@@ -217,7 +217,9 @@ def checker_start(s, tin, H):
     if gone:
         return H.deny(cur, "the code changed after the check passed (%s): run rehearse check again" % ", ".join(gone))
     c, folder = cur["check"], cur["run_folder"]
-    made = sorted(set(F.code_change(cur["fp_activation"], now)) | {r["edit"] for r in L.records(folder) if "edit" in r})
+    edits = {os.path.realpath(os.path.join(cur["root"], r["edit"])) for r in L.records(folder) if "edit" in r}
+    made = sorted(set(F.code_change(cur["fp_activation"], now)) | {  # one name per file: relative inside the root
+        os.path.relpath(x, cur["root"]) if x.startswith(cur["root"] + os.sep) else x for x in edits})
     text = "\n".join([H.instruction("checker.md"), "", "## The request", cur.get("request") or "", "",
                       "## The result the user said yes to", table(cur["result"]["rows"]), "",
                       "## The command that runs the script", c["cmd"], "", "## The script files"]

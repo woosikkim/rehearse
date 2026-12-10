@@ -449,6 +449,7 @@ try:
         return open(os.path.join(b.state()["run_folder"], "report.md")).read()
 
     p = building()
+    p.ev("PostToolUse", tool_name="Write", tool_input={"file_path": p.j("count.py"), "content": SCRIPT}, tool_response={})
     assert denied(p.pre("Agent", **CHECKER)) and "is started in check" in text(p.pre("Agent", **CHECKER))
     check(p)
     assert denied(p.pre("Agent", subagent_type="rehearse:director", description="x", prompt="go"))
@@ -457,7 +458,8 @@ try:
     for want in ("You are the rehearse checker", "rehearse list the items in items.txt", "| apples | contains |",
                  "python3 count.py", "'items.txt': step:S1", "log.md"):
         assert want in t["prompt"], want
-    assert "count.py" in t["prompt"].split("## Files created or changed")[1] and t["model"] == "opus"
+    made = t["prompt"].split("## Files created or changed")[1].split("##")[0].splitlines()
+    assert [x for x in made if x.endswith("count.py")] == ["- count.py"] and t["model"] == "opus", made
     sp = p.state()["spawn"]
     assert sp["kind"] == "checker" and sp["fp"] == F.fingerprint(p.root) and not sp["background"]
     print("checker: refused before a passing check, old agents refused; started in check with the frame's prompt, the "
