@@ -1,26 +1,68 @@
 # rehearse
 
-**A Claude Code plugin that makes the AI look at the real thing before it changes code, and won't let it call the work done until an independent check passes.**
+**A Claude Code plugin that makes the AI do the job by hand first and show you the real result. Only then may it write a script, and only from steps it saw work.**
 
 [![tests](https://github.com/woosikkim/rehearse/actions/workflows/tests.yml/badge.svg)](https://github.com/woosikkim/rehearse/actions/workflows/tests.yml) [![release](https://img.shields.io/github/v/release/woosikkim/rehearse)](https://github.com/woosikkim/rehearse/releases) [![license](https://img.shields.io/github/license/woosikkim/rehearse)](LICENSE)
 
 ## Why
 
-Use it to fix a program that errors or gives a wrong result, to build a small program that talks to the outside world, such as a scraper, an API client, an automation or a file converter, or to run a longer job in steps, such as "collect the data, process it, write a draft, stop before upload".
+Coding agents guess. They write a script from memory, run it, read the error and guess again. They do not look at the thing that holds the answer: the real response of the website, or the actual data in the file. One direct look usually finds the answer at once.
 
-Coding agents guess. They read some code, edit it, rerun the program and edit again, instead of looking at the thing that holds the answer: the server's real response, or the actual data one file hands to the next. One direct look usually finds the cause at once.
+rehearse makes that direct look the rule. Use it to build a small program that talks to the outside world, such as a scraper, an API client, an automation or a file converter, or to fix a program that gives a wrong result.
 
-rehearse makes that direct look the rule. The AI does the job by hand first, agrees with you on what the right result is, and only then changes code. A second AI that did not do the work checks it before it may finish.
+## How the work differs
 
-The work is split between three AIs, and you only ever talk to the first:
+| # | An AI on its own | With rehearse |
+|---|---|---|
+| 1 | It writes a script and hopes it works. | It tries each step itself with a direct command first. |
+| 2 | It trusts what it remembers, or what it says worked. | Only what the machine logged counts. |
+| 3 | After a failed try it guesses again from memory. | After a failed try it reads the real answer, the manual or a web search before it tries again. |
+| 4 | It fakes a result, or gives up early. | It retries until it works or every way it found was tried. Then it stops and says what is needed. |
+| 5 | Its script holds parts nobody tested. | Its script may hold only steps that were seen to work. |
 
-- **The manager** is your own Claude Code session. It asks what you want, writes the plan, asks you to confirm, starts the others one at a time and writes the report.
-- **A worker** does one stage. One worker looks at the real thing and writes down what the right result is; a fresh worker then builds until that result shows.
-- **The director** judges each stage and the whole job. It did not do the work and cannot edit files.
+Around these five, rehearse adds two things. You see the real result and say yes before anything is built. And an independent checker, not the AI that built the script, decides whether it is done.
 
-A small job has one stage, and the manager does it itself without a worker. The director still checks it.
+```mermaid
+flowchart LR
+    T[Try by hand] --> R[Real result] --> Q{You are asked once}
+    Q -- "not right" --> T
+    Q -- "yes" --> B[Build the script] --> C[Two automatic checks] --> K[Checker]
+    C -- "fails" --> B
+    K -- "sent back" --> B
+    K -- "pass" --> P[Report]
+    Q -- "only needed once" --> P
+    T -. "nothing works" .-> P
+```
 
-In an interactive session, Claude Code runs the worker and the director in the background. After starting one, the manager ends its turn and says it will continue when the agent finishes. The agent's result wakes the manager by itself, so there is nothing to type; in headless runs the agents run in the foreground.
+## What you'll see
+
+A real run, on a ten-row file of orders. The request was `rehearse write a script top_orders.py that prints the three largest orders in orders.csv: order id, customer and amount`.
+
+The AI does the job with a direct command first. Then it shows what it got and asks once: is this the result you want? The last column is the logged step each value came from.
+
+| what | check | value | source |
+|---|---|---|---|
+| largest order: order id, customer and amount | contains | A107 Sora Labs 9999.99 | step:S3 |
+| second largest order: order id, customer and amount | contains | A103 Blue Harbor 4300.50 | step:S3 |
+| third largest order: order id, customer and amount | contains | A105 Daon Trading 4300.05 | step:S3 |
+
+After the yes it writes the script. The plugin checks it, the checker judges it, and the plugin writes the report. From this run's report:
+
+```
+passed
+
+## The check
+command: python3 top_orders.py
+A 3 of 3 rows, B 4 parts
+
+## The checker's verdict
+PASS
+notes:
+- An amount that is not a number makes the script stop with an error. I ran it on a test file with amount 'abc' and got decimal.InvalidOperation, exit code 1.
+  risk: One bad row stops the whole report. It fails loudly, so nothing is hidden.
+```
+
+`A 3 of 3 rows` means the script printed every row of the agreed result. `B 4 parts` means each of its four outside parts, such as the file name and the column names, was seen to work in a logged step. This run was started by a script with nobody there to answer, so its report says `no person saw the result` where your yes would be quoted.
 
 ## Quick start
 
@@ -36,85 +78,58 @@ Claude Code does not update plugins from third-party marketplaces on its own by 
 Start a prompt with the word `rehearse` and say what you want:
 
 ```
-rehearse the March total in the monthly report is wrong
 rehearse a script that saves every product name and price from https://example.com/shop to products.csv
-rehearse auto the same, asking me everything up front and nothing after
+rehearse the March total in the monthly report is wrong
+rehearse long collect the data, process it, write a draft, stop before upload
 ```
 
-A mode word is read only right after `rehearse`. For a task that begins with such a word, write `rehearse: <task>`. (`max` is reserved for a later release.)
+A job starts only when your own message begins with `rehearse` or `/rehearse`. You'll see a line saying that rehearse is on. To end a job at any time, type `rehearse stop`. The words `long` and `auto` are read only right after `rehearse`. For a task that begins with such a word, write `rehearse: <task>`. (`max` is reserved for a later release.) Start in the project's own folder: in a folder too big to snapshot in 20 seconds, rehearse says so and starts no job.
 
-You'll see `rehearse is on — type rehearse stop to stop`. Start in the project's own folder: in a folder too big to snapshot in 20 seconds, rehearse says so and starts no job. You can end the job at any time by typing `rehearse stop`, or by choosing **stop here and write the report** when you are asked a question.
-
-If your request already lists steps, those steps become the stages. If it names a tool or library you want used, the worker tries that first.
-
-Demo projects are in [`demos/`](demos/), each with its own README.
-
-**Needs:** Claude Code, Python 3 and `curl`.
+Demo projects are in [`demos/`](demos/), each with its own README. **Needs:** Claude Code, Python 3 and `curl`.
 
 ## How it works
 
-```mermaid
-flowchart LR
-    G[Goal and plan] --> J[You confirm the job]
-    J --> A[Look] --> B[Write the ending] --> C[You confirm] --> D[Fix or build] --> E[Director checks]
-    E -- "next stage" --> A
-    E -- "sent back" --> D
-    D -. "two failing runs" .-> A
-    E -- "last stage passed" --> Z[Whole-job check] --> F[Report]
-```
+- **Try.** Your project files are locked. The AI does the whole job by hand, on a small amount, and writes down the real result. Every value in it must appear word for word in a logged step, a saved web answer or your own request. A step that costs money or cannot be undone is never tried for real without your yes.
+- **One question.** You see the result as a table and are asked once. Your answer is recorded word for word, and a question from you is not taken as a yes. Say yes and the build starts. Say what is wrong and the AI keeps trying. Say you only needed the result once and the job ends there, with no script.
+- **Build and two automatic checks.** The AI writes the script. The first check runs it and compares what it prints with the result you agreed to. The second takes each outside part of the script that the AI lists (an address, a header, a field name, a command) and finds it in a logged step that tried it.
+- **The checker.** A second AI that cannot edit files reruns the script, reads it, and looks for cheating and for parts no step saw work. It passes the work, sends it back with what it found, or says it cannot check it.
+- **Report.** The plugin writes it from its own record. The first line is `passed`, `done by hand`, `not verified` or `not fixed`. Below it are your request, your yes, the result, the check counts and the checker's verdict with its notes.
 
-1. **Goal.** The manager needs four things: what the job is for, what you get at the end, what counts as done, and what is out of scope. It asks once, in one set of up to four questions, for whatever your request did not say. Anything it did not ask is written down as an assumption.
-2. **Plan.** The manager takes a read-only look at each stage's target, such as a login, a paid service or the upload page at the end, so that what only you can give is asked once, at the start. Then it splits the job into stages. A stage ends only where the result must be checked before the next step can rely on it, or before a step that cannot be undone. Judgment calls it foresees and the step that cannot be undone go into the plan and are put to you, word for word, before you confirm the job.
-3. **You confirm the job.** For two or more stages you see the goal, the assumptions, anything blocking, the stages, the models and the whole-job check, in one question. A one-stage job skips this; its single confirmation also shows the goal and assumptions.
-4. **Look.** For each stage, a worker does the job by hand against the real thing. It runs your program, calls your functions one step at a time in a *stage session* (a Python session where the plugin logs every step), and gets real server responses with the plugin's `fetch` command. Edits are locked while it looks.
-5. **Write the ending.** The *ending* is the command to run and the result it must show. Every expected value has to come from something the worker saw or from your own words. The ending must fail right now, either because it shows the bug or because the program does not exist yet.
-6. **You confirm.** You get one plain sentence with the command and values underneath. Your yes unlocks the edits for that stage.
-7. **Fix or build.** A fresh worker changes the code and reruns the ending until it passes.
-8. **The director checks.** It reruns the ending and tries inputs the worker did not use. It compares the tests with how they stood before the change, and looks for shortcuts such as edited or skipped tests. Then it passes the stage or sends it back. A passed stage hands its checked output to the next one.
-9. **Whole-job check.** After the last stage, the whole-job check runs, and the director also reruns every stage's ending.
-10. **Report.** The first line is `fixed` (every expected value verified), `built, not verified against the real target`, or `not fixed`. Below it is one row per stage with its ending in a plain sentence, what changed, what was simulated or stopped before, and what could not be verified. At the end the plugin appends a **Process** section it computes from the job file, not written by the model: `rehearse` commands run against results recorded, strikes by cause, each send-back's reason in one line, refusals by kind, waits with the option taken, checks reported wrong, relocks, routes tried, reviews, candidates dropped and the failure record, what was chosen on your behalf, the false-REWORK signal, whether you stopped it, and tokens and time per stage and per role (no dollars). `rehearse job` shows the same lines at any time. It changes nothing by itself; it is there so a process failure is visible in minutes.
+**When nothing works.** A count is never failure, and there is no limit on tries. After a web search for other ways, the AI may stop and say what is needed, such as a login or a key. The job then ends as `not fixed`, with what is needed in the first line of the report. A result is never padded or faked.
 
-**When work goes in circles.** Two failing runs in a row lock edits again, and the stage goes back to looking. One new look reopens it. Ten code edits with no run at all bring a reminder, not a lock. Each relock, each send-back and each stop without a pass is a *strike*; strikes are shown in the report and never decide anything.
+## Long jobs
 
-**When a worker cannot reach the result.** A count is never failure. A worker may stop without the result only after it has searched for other methods (a logged web search as well as its own knowledge), tried each by hand and recorded each as a tried route with the logged steps that tried it; at least one tried route must cite a logged `WebSearch` step, and a fetch alone does not count (if web search is unavailable, the reason is recorded and refused when the log shows a search). Then the manager reviews the log with fresh eyes (in a one-stage job only a read-only review worker may), searches too, and records the candidates the worker missed; a new worker gets them as candidates. The next worker is refused until a review exists, and a stage is marked failed only when every candidate of the latest review has been tried or dropped as a variant, and at least one tried route cites a search. A wall such as a login, a key or a paid plan is recorded as a tried route the moment it is hit, and reported as a blocker only when no route works without you; while one does, the work continues with it and the report says what the better route would need.
-
-**When a stage waits for you.** A stage waits only after a recorded failure, a check the real target cannot meet (a worker records it with `rehearse wrong`, with the evidence step and a proposed correction, instead of retrying against it), or an irreversible step without your OK; never because of a count. The manager gives a solution-ready report, names the checks that fail, and asks you once: **give what is needed** (the stage resumes with your answer), **these checks are wrong** (the work stays; only the checks change to match your answer, then the director judges), **redo this stage**, or **stop here**, which ends the whole rehearse job, not just the stage. It says what each one does and costs, and which applies. It records your answer with a command of its own, never by reading your words, and a change is confirmed with you a second time, since it redoes the stage from the look. Headless runs end as `not fixed` wherever they would wait. A blocked step is never faked.
-
-**Steps that cannot be undone.** Publishing, uploading, sending or deleting never runs without your explicit OK. The plan names the step and its exact command; you are asked for the OK up front, as a yes-or-no question, and your words are recorded. With a yes, the step runs once, through the plugin's own command, only after the final pass; the plugin refuses it before that, a second time, inside an ending, and through any other command. The live invocation is declared so that it differs from its dry run (`publish --live` against `publish --dry-run`), the stage that builds it names both in its plan line, the endings exercise the dry run, and the final director checks that the program exists and the dry run passes before its pass. Without a yes, the manager simulates it or leaves it for you. Everything chosen without you, such as an assumed goal item, a judgment call taken as registered or an ending accepted without a person, is listed by the plugin right after the report's first line, so you can undo just those.
-
-The plugin enforces two locks. There are no edits before you confirm the ending, and no finishing before the director passes the work or the manager writes an honest `not fixed` report. Files a stage is meant to produce, such as a CSV or a draft, are locked like code. While it is looking, a worker also cannot run a file it has just written; it uses the plugin's own tools instead. Everything else is a reminder.
+`rehearse long <task>` and `rehearse auto <task>` start the staged job of version 4, which works as it did. Use it for a job in several steps, where each step's checked output feeds the next. `long` asks you to confirm the goal, the plan and each stage; `auto` asks everything up front and nothing after. Three AIs share the work, and you only ever talk to the first: the **manager** (your own session) plans and reports, a **worker** does one stage, and the **director** judges each stage and the whole job and cannot edit files. How it runs, step by step, with its limits: [docs/long-jobs.md](docs/long-jobs.md).
 
 ## Settings
 
+<details>
+<summary><b>The defaults work without any setup. Open for all settings.</b></summary>
+
 | Setting | Default | What it does |
 |---|---|---|
-| `mode` | `ask` | `ask`: you confirm the goal, the plan and each ending. `auto`: everything is asked up front (the goal, the plan, the stages, the job ending, foreseeable judgment calls), then nothing is asked; later endings are accepted as registered, marked "not confirmed by a person", and the report lists what was chosen on your behalf. `rehearse auto <task>` picks it for one job. For scripts and evals, where nobody can answer, set `REHEARSE_HEADLESS=1`: missing goal items are assumed and any wait ends the job as `not fixed`. The old `confirm_ending: false` still works and means auto plus headless. |
-| `loop_breaker_rounds` | `2` | Failing runs in a row before edits lock again. |
-| `worker_model` | `sonnet` | The model the workers run on. |
-| `director_model` | `opus` | The model the director runs on. Keep the default unless you accept a lighter judge; it is the correctness gate. |
-| `reviewer_model` | the director's | The model the reviewer runs on: fresh eyes on a stopped worker's log. |
-| `websearch` | `true` | Whether the WebSearch tool is available. A tried route and a review must cite a logged WebSearch; only when this is off may a record say why none could be made (`--no-websearch`). Eval cases without WebSearch set `EVAL_REHEARSE_WEBSEARCH=0`. |
+| `frame` | `5` | Which job a plain `rehearse <task>` starts. `5`: the try-first job. `4`: the staged job of version 4, for every job. |
+| `mode` | `ask` | Long jobs. `ask`: you confirm the goal, the plan and each ending. `auto`: everything is asked up front, then nothing; later endings are accepted as registered, marked "not confirmed by a person", and the report lists what was chosen on your behalf. `rehearse auto <task>` picks it for one job. |
+| `loop_breaker_rounds` | `2` | Long jobs. Failing runs in a row before edits lock again. |
+| `worker_model` | `sonnet` | Long jobs. The model the workers run on. |
+| `director_model` | `opus` | The model the director and the checker run on. Keep the default unless you accept a lighter judge; it is the correctness gate. |
+| `reviewer_model` | the director's | Long jobs. The model the reviewer runs on: fresh eyes on a stopped worker's log. |
+| `websearch` | `true` | Whether the WebSearch tool is available. Giving up must cite a logged WebSearch; only when this is off may a record say why none could be made. |
 
-Change them in your Claude Code settings file, for example:
+Change them in your Claude Code settings file, for example `"pluginConfigs": { "rehearse@rehearse": { "options": { "frame": "4" } } }`. Each one can also be set with an environment variable: `REHEARSE_FRAME`, `REHEARSE_MODE`, `REHEARSE_WEBSEARCH`, `REHEARSE_LOOP_BREAKER_ROUNDS`, `REHEARSE_WORKER_MODEL`, `REHEARSE_DIRECTOR_MODEL`, `REHEARSE_REVIEWER_MODEL`. In plugin evals, the same names with an `EVAL_` prefix work too. For scripts and evals, where nobody can answer, set `REHEARSE_HEADLESS=1`: the yes is recorded as "no person saw the result", and a long job assumes missing goal items and ends as `not fixed` wherever it would wait. The old `confirm_ending: false` and `REHEARSE_CONFIRM_ENDING=0` still mean auto plus headless.
 
-```json
-"pluginConfigs": {
-  "rehearse@rehearse": { "options": { "mode": "auto" } }
-}
-```
-
-Each one can also be set with an environment variable: `REHEARSE_MODE`, `REHEARSE_HEADLESS`, `REHEARSE_WEBSEARCH`, `REHEARSE_LOOP_BREAKER_ROUNDS`, `REHEARSE_WORKER_MODEL`, `REHEARSE_DIRECTOR_MODEL`, `REHEARSE_REVIEWER_MODEL`. In plugin evals, the same names with an `EVAL_` prefix work too. The old `REHEARSE_CONFIRM_ENDING=0` still means auto plus headless.
-
-The Claude Code setting `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` forces every subagent into the foreground for the whole session, with side effects such as turning off background tasks and Ctrl+B; rehearse does not need it.
+</details>
 
 ## Limits
 
 - **Claude Code only.** claude.ai and Cowork do not install plugins that ship a `bin/` folder.
-- **The stage session is Python only.** In other languages the worker looks through `fetch`, your existing programs and your tests. For a stage with no code, such as a draft, it looks at the file with `fetch`.
-- **The stage session replays.** Each new step reruns the earlier ones in a fresh process, so a step that sends or changes data on a server would repeat. The worker is told to make such requests once with `fetch`, and the stage session warns when a step opens a network connection.
-- **Some things cannot be verified in one run.** This covers anything that needs time, credentials you have not given, or an irreversible action. The report lists these as not verified.
-- **A job costs more than a plain request.** Workers and the director are extra AIs. The director runs on the strong model (Opus) by default, because it is the correctness gate; a real two-stage job cost about $5 with the manager and the director on Opus and the workers on Sonnet. `director_model` is an optional setting if you accept a lighter judge; choosing a model per stage is left for a later version, once there is usage to go on.
-- **A late problem cannot undo a passed stage.** If a later stage finds a blocker that makes an earlier, passed stage wrong, the only way out is to stop. The report names the stage that found it.
+- **The automatic checks catch slips, not tricks.** A script that fakes its output can pass them. The checker is there for that: it reruns the script and reads it.
+- **Only commands are logged.** What the AI reads through a connector, such as mail or a drive, is not a logged step and cannot be used as evidence.
+- **The script is checked by running the script itself.** A test runner, a pipe or a second command in its place is refused, and the refusal says why.
+- **What your yes means is not judged by the plugin.** It records your whole message and prints it in the report, so you see what was taken as a yes.
+- **Live sources change.** Prices and feeds will not match a result exactly, so the AI tries on items that stay the same and checks only the shape of a value that still changes.
+- **Some things cannot be verified in one run.** This covers anything that needs time, credentials you have not given, or a step that cannot be undone.
+- **A job costs more than a plain request.** The checker, the workers and the director are extra AIs, and the judge runs on the strong model (Opus) by default. A real two-stage long job cost about $5.
 - **It never changes your files on its own.** If code changed while edits were locked, it names the files and asks for them to be put back.
 - **No report means not fixed.** A job can end without a report: when you press Esc, when Claude Code hits a login or usage error, or when Claude Code stops holding the agent back. Treat any job without a report as not fixed.
 - **Works alongside other tools.** rehearse needs no other plugin. It runs next to orchestration plugins such as oh-my-claudecode.
@@ -163,6 +178,10 @@ Several version 2 mechanisms only stood in for a missing manager, so they are go
 - **The `fix` and `build` mode words.** The manager decides each stage's kind.
 - **Voiding a pass, and the hook's own refusal of director edits.** The director simply has no editing tools.
 
+### Version 5: do it first, then write it down
+
+Version 4 made the direct look one stage of a larger process, and the AI could still write a script where one plain command would have shown the answer. Version 5 turns the order around: the AI does the job itself, you see the real result, and the script is only the written-down form of steps that already worked. It is a new, shorter order built from the old parts (the lock, the log, the independent judge), with a size limit set before the build, so it could not grow one rule at a time again. The staged job of version 4 stays as it was, under `rehearse long`.
+
 ### Trade-offs
 
 - **A stage that replays steps instead of keeping a live process.** A live process needs sockets and background processes, which sandboxed shells refuse. A second transport would mean two behaviours to test. Replay is one mechanism. Its cost, repeated side effects, is handled with `fetch` and a network warning. A live process comes back if a real run shows harm.
@@ -188,35 +207,21 @@ I set the goals, made the design decisions and reviewed each revision. Claude Co
 
 ### Hooks
 
-All of them run [`hooks/rehearse_hook.py`](hooks/rehearse_hook.py), which uses the Python 3 standard library only. The job file lives outside the project, in the plugin's data folder. Each save also writes a copy to `.rehearsal/<job id>/state.json` for the plugin's own command. The readable evidence (log, fixtures, report) lives in `.rehearsal/<job id>/`, one folder per job, with steps numbered across all stages.
+All of them run [`hooks/rehearse_hook.py`](hooks/rehearse_hook.py), which uses the Python 3 standard library only. The job file lives outside the project, in the plugin's data folder. Each save also writes a copy to `.rehearsal/<job id>/state.json` for the plugin's own command. The readable evidence (log, fixtures, report) lives in `.rehearsal/<job id>/`, one folder per job.
 
-| Hook | What it does |
-|---|---|
-| `UserPromptSubmit` | Starts a job on `/rehearse` or a prompt that starts with the word `rehearse`, and injects the manager instructions. `rehearse stop` cancels the job. While a job waits for the user, the next prompt is the answer. |
-| `PreToolUse` | While the current stage is looking or waiting for confirmation, refuses Write, Edit, MultiEdit and NotebookEdit on project code and declared outputs, and shell commands that write them. Refuses running a file created during the stage. Refuses every write to the run folder's own records (`results.jsonl`, `state.json`, `commands.jsonl`, `log.md`) in every phase. Refuses a `rehearse` command that is another copy of the plugin (by path, or found first on PATH) and names this one's. On a `rehearse:worker` or `rehearse:director` spawn, writes its prompt from the job file, sets its model and keeps it in the foreground; refuses a worker outside look and build, and the director outside build and judge. |
-| `PostToolUse` | Logs every command and its output to `log.md` and `commands.jsonl`. Reads each `rehearse` command's result from the record the command itself writes in the run folder (`results.jsonl`), so a filter on its output loses nothing. Every later decision (a worker's or the director's stop, a spawn, finishing) first applies any record no hook call has read yet, so a missed or timed-out hook call never costs a strike or a verdict. Counts failing runs and look steps, locks edits again after two failing runs, and reminds after ten code edits with no run. Records the answers to the goal and confirmation questions; the answer while a stage waits is recorded by `rehearse wait`. Adds a note with the next step when a worker or the director returns. |
-| `PostToolUseFailure` | Handles failed shell commands and agent calls the same way. |
-| `SubagentStop` | Records the director's verdict and moves the job to the next stage on a pass. A verdict is void if code or a declared output changed while the director worked. Records how a worker's turn ended. A worker that stops without the result is held until a tried record cites a logged search; then the stop marks a review due and counts a strike (counts only). Records a reviewer's outcome. |
-| `Stop` | Refuses to finish until the next step is done, except while waiting for the user: write the plan, register an ending, start a worker or the director, or write `report.md` with an allowed first line and a not-verified section. When the job ends, appends the Process section to `report.md`. |
+A try-first job is handled by [`hooks/frame5.py`](hooks/frame5.py), which the same hooks call. `PreToolUse` locks project files during the try and after an ending, and writes the checker's prompt from the job file. `PostToolUse` logs every command and checks each `result`, `yes`, `check` and `wall` record itself. `SubagentStop` reads the checker's verdict: only the one JSON object that ends its last message counts, and a verdict is void if code changed while it ran. `Stop` refuses to finish until the next step is done. The hooks of a long job are listed in [docs/long-jobs.md](docs/long-jobs.md).
 
 ### Plugin commands
 
-These are on the agent's path while the plugin is enabled ([`bin/rehearse`](bin/rehearse)):
+These are on the agent's path while the plugin is enabled ([`bin/rehearse`](bin/rehearse)). A try-first job uses these; the commands of a long job are in [docs/long-jobs.md](docs/long-jobs.md):
 
 ```
-rehearse plan --goal <item> request|answer|assumed '<text>' ... --stage-def <name> fix|build '<plan line>' <inputs> <outputs> ... [--call '<question>' '<answer taken when nobody can answer>' ...] [--irreversible '<what>' '<command>']
-rehearse ending [--job] --cmd '<cmd>' [--tests '<cmd>'] --expect '<requirement>' <check> <value> --cite <source> ... [--unchecked '<item>'] [--call '<requirement>' '<question>']
-rehearse run [--as-director] [--stage <n>]
+rehearse result --expect '<what>' <check> '<value>' --cite <source> ...
+rehearse yes --says '<the user's whole message>' [--once]
+rehearse check --run '<cmd>' --script <file> ... [--part '<text>' --cite step:S<n> ...]
+rehearse wall '<what is needed>' --cite step:S<n> | --no-websearch '<why none>'
 rehearse fetch <url> [curl args]
 rehearse job
-rehearse tried --route '<name>' --steps S<n>,... --outcome '<what happened>' [--no-websearch '<why none>']
-rehearse review --searched S<n>,... --candidate '<name>' '<how it differs>' ... [--drop '<name>' '<why>' ...] [--no-websearch '<why none>']
-rehearse failed --needs '<the one thing>' | --exhausted [--summary '<text>']
-rehearse wrong --check '<requirement>' --evidence S<n>,... --propose '<value>'
-rehearse wait --resume --says '<words>' | --correct --says '<words>' | --change --confirmed | --stop-here
-rehearse irreversible
-rehearse feedback '<line>' [--job <run id>]
-rehearse stage start [--python <path>] | step '<code>' | stop
 ```
 
 ### Tests
@@ -226,21 +231,15 @@ python3 tests/run_all.py
 claude plugin eval . --scaffold --allow-tools Bash Write Edit Agent --trust-plugin --runs 3
 ```
 
-The first command runs the deterministic hook, job, stage and director tests, and prints nothing on success. The second runs the cases in `evals/`, with and without the plugin.
+The first command runs the deterministic hook, job, stage and director tests, and prints nothing on success. The second runs the cases in `evals/`, with and without the plugin; they exercise the long job.
 
 ### More limits
 
 - Inside other interpreters (node, ruby and so on), nothing checks what a one-line program does; only the files it writes are seen afterwards.
 - Files written outside the project are recorded, not refused.
-- A direct run is recognised only when the program is named by its path or is a known test runner. `./prog` from another folder, `python3 -m pkg` and wrapper scripts get the reminder, not the lock.
 - Text a hook adds never reaches a plugin eval's trace, so graders can only read what the agent itself printed.
-- On a one-stage job the manager looks itself, with no worker; if it cannot write an ending, the only way on is through you.
-- Shell commands that edit a copy in place outside the project are not counted toward the ten-edit reminder.
-- A stage ending may also be registered while the stage waits for confirmation.
-- Declared outputs are locked against edit tools and parsed shell writes only. A program that writes the file itself, a check script that reads an undeclared file, and scratch scripts outside the project are not refused; the fail-first rule and the director are the checks then.
 - A loop inside one command runs to the end before any check sees it.
 - Claude Code stops honouring a Stop hook after eight blocks in a row with no tool call in between (Claude Code 2.1.300, probe P7). An agent that only keeps trying to finish can therefore end without a report. Interrupts and authentication errors skip the Stop hook by design.
-- If you edit project code yourself while edits are locked, the ending cannot be registered until those files are restored.
 - Taking a fingerprint of the project is slow on Windows folders mounted under WSL, about 1 to 2 seconds per check.
 
 </details>

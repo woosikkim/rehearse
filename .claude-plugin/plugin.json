@@ -1,7 +1,7 @@
 {
   "name": "rehearse",
-  "version": "4.0.1",
-  "description": "Splits a job into stages and has each one done by hand against the real target before any code: a worker looks and registers the stage's ending, you confirm it in plain words, a worker builds until it passes, and an independent director checks every stage and the whole job. Turn it on by starting a prompt with 'rehearse'.",
+  "version": "5.0.0",
+  "description": "The AI does the job by hand with direct commands and shows you the real result; after your yes it writes a script only from steps it saw work, and an independent checker judges it. Start a prompt with 'rehearse'; 'rehearse long' keeps the staged job for longer work.",
   "license": "MIT",
   "keywords": [
     "skill",
@@ -15,6 +15,12 @@
   },
   "repository": "https://github.com/woosikkim/rehearse",
   "userConfig": {
+    "frame": {
+      "type": "string",
+      "title": "Default job",
+      "description": "5 (default): a plain `rehearse <task>` starts the try-first job. 4: every job is the staged job of version 4. `rehearse long <task>` starts the staged job either way.",
+      "default": "5"
+    },
     "mode": {
       "type": "string",
       "title": "Default mode",
@@ -30,7 +36,7 @@
     "director_model": {
       "type": "string",
       "title": "Director model",
-      "description": "The model the director runs on.",
+      "description": "The model the director and the checker run on.",
       "default": "opus"
     },
     "reviewer_model": {
