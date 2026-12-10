@@ -1,6 +1,6 @@
 {
   "name": "rehearse",
-  "description": "Makes the agent see a bug happen, or do a new program's job by hand, before it changes code.",
+  "description": "Makes the AI do the job by hand and show you the real result before it writes a script, built only from steps it saw work.",
   "owner": {
     "name": "woosikkim"
   },
@@ -8,7 +8,7 @@
     {
       "name": "rehearse",
       "source": "./",
-      "description": "Makes the agent see a bug happen, or do a new program's job by hand, before it changes code."
+      "description": "Makes the AI do the job by hand and show you the real result before it writes a script, built only from steps it saw work."
     }
   ]
 }

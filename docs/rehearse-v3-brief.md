@@ -1,6 +1,6 @@
 # rehearse v3: design brief (draft, revision 6.1)
 
-This is the draft of `docs/rehearse-v3-brief.md`. It becomes that file after the owner approves it. It says what rehearse v3 must be and why. It is not the work plan; that is `.omc/plans/rehearse-v3.md`.
+It says what rehearse v3 must be and why. It is not the work plan; that is `.omc/plans/rehearse-v3.md`.
 
 Read it with the current code: rehearse 2.0.1 (tag `v2.0.1`, commit f45cc8f). Every claim about current behaviour cites a file and line in that code. The owner's intent, the advisor notes and the probe results P17, P18a and P18d are in `.omc/plans/rehearse-v3-input.md` ("the input").
 

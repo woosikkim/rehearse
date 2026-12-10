@@ -12,7 +12,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit|Agent|AskUserQuestion",
+        "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit|Agent",
         "hooks": [
           {
             "type": "command",

@@ -15,6 +15,7 @@ HOOK = os.path.join(ROOT, "hooks", "rehearse_hook.py")
 BIN = os.path.join(ROOT, "bin", "rehearse")
 TMP = os.path.realpath(tempfile.mkdtemp(prefix="rehearse-stage-"))
 os.environ.update(CLAUDE_PLUGIN_DATA=os.path.join(TMP, "data"))
+os.environ["REHEARSE_FRAME"] = "4"  # 5.0: plain `rehearse <task>` starts the new frame; these tests are the old one's
 os.environ.pop("CONDA_PREFIX", None)
 sys.path.insert(0, os.path.join(ROOT, "hooks"))
 sys.path.insert(0, os.path.join(ROOT, "stage"))

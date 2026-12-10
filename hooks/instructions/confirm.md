@@ -1,6 +1,6 @@
 # rehearse: confirming with the user
 
-Only the manager asks the user. Ask with AskUserQuestion when it is available; otherwise write the question and stop, and the user's next message is the answer. Each question goes once, in one call.
+Only the manager asks the user. Ask with AskUserQuestion when it is available; otherwise write the question and stop, and the user's next message is the answer. Each question goes once, in one call. A typed message with a question mark is the user asking you something, not an answer: the plugin records no answer, so answer it and ask again.
 
 ## A stage ending
 
@@ -19,7 +19,7 @@ Only the manager asks the user. Ask with AskUserQuestion when it is available; o
 
 Options: `yes`, `no, the expected value is wrong`, `stop here and write the report`.
 
-**Judgment calls first.** When the ending rests on a borderline call (is X a tool? does Y count?), the look worker registered it with `--call`, and the plugin's note lists each one. Put each to the user as its own question, **word for word as registered**, before the confirmation, never as one line among dozens of checks. The plugin records the answer against the check it decides, and **refuses the confirmation while any call has no recorded answer**, naming the call to ask. With the question tool, a question that does not contain the registered wording is not matched and is refused. Without the question tool, ask the calls one per message in the registered order: the next message answers the first open call. If an answer changes a check, do not ask the confirmation: run `rehearse ending` again with the corrected value (cite `request`: the user's words are now part of it); the answers carry over. Only when every call is settled, ask the confirmation.
+**Judgment calls first.** When the ending rests on a borderline call (is X a tool? does Y count?), the look worker registered it with `--call`, and the plugin's note lists each one. Put each to the user as its own question, **word for word as registered**, before the confirmation, never as one line among dozens of checks. The plugin records the answer against the check it decides, and **refuses the confirmation while any call has no recorded answer**, naming the call to ask. With the question tool, a question that does not contain the registered wording is not matched and is refused. Without the question tool, ask the calls one per message in the registered order: the next message answers the first open call, unless that message is itself a question. If an answer changes a check, do not ask the confirmation: run `rehearse ending` again with the corrected value (cite `request`: the user's words are now part of it); the answers carry over. Only when every call is settled, ask the confirmation.
 
 ## The job (two or more stages)
 
@@ -43,8 +43,8 @@ Never frame this as "how do you want to accept" or "continue?": one option ends 
 ## After the answer
 
 - `yes`: the next step opens (a build, or stage 1's look). A proposed merge applies only on this yes.
-- Any other answer to a stage ending (`no`, a correction): the plugin moves the stage back to look and records the user's words. Start a look worker for the same stage and pass it the user's words; on a one-stage job, look again yourself, register the corrected ending, and ask again.
-- Change the plan: run `rehearse plan` again (once a stage has passed, `rehearse plan --stage <n>` with exactly one `--stage-def` and no goal flags), or `rehearse ending --job` for the job ending, and ask again.
+- Any other answer to a stage ending (`no`, a correction): the plugin moves the stage back to look and records the user's words. Start a look worker for the same stage and pass it the user's words; on a one-stage job, look again yourself, register the corrected ending, and ask again. A typed question is neither a yes nor a no: the stage stays where it is; answer it and ask the confirmation again.
+- Change the plan: run `rehearse plan` again (once a stage has passed, `rehearse plan --stage <n>` with exactly one `--stage-def` and no goal flags), or `rehearse ending --job` for the job ending, and ask again. When `rehearse plan` runs again, an answer the user already gave to one of the plan's judgment calls is kept while the call's wording is the same: do not ask it twice.
 - `stop here` (at any question): run `rehearse wait --stop-here`, write `report.md` starting with `not fixed`, saying what is known so far, and finish.
 - `give what is needed`: run `rehearse wait --resume --says '<the user's words>'`. The words must be theirs, word for word, from an answer since the wait began; a paraphrase is refused. Follow the next step it prints: a worker, or the director when the ending already passes.
 - `these checks are wrong`: run `rehearse wait --correct --says '<the user's words>'`. The words must be theirs, word for word, from an answer since the wait began; a paraphrase is refused. Then register the ending again yourself (`rehearse ending`, no look step needed): the same command and tests, and only the checks that were failing may change, citing `request` for a value from their words; any other check added, removed or changed is refused. Then ask the confirmation. If it already passes, the director judges next; the report lists every corrected check with the user's words.

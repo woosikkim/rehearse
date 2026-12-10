@@ -23,6 +23,7 @@ TMP = os.path.realpath(tempfile.mkdtemp(prefix="rehearse-roles-"))
 ENV = {k: v for k, v in os.environ.items()
        if not k.startswith(("CLAUDE_PLUGIN_OPTION_", "REHEARSE_", "EVAL_REHEARSE_"))}
 ENV["CLAUDE_PLUGIN_DATA"] = os.path.join(TMP, "plugin-data")
+ENV["REHEARSE_FRAME"] = "4"  # 5.0: plain `rehearse <task>` starts the new frame; these tests are the old one's
 KINDS, HALVES = ("fix", "build"), ("look", "build")
 
 
@@ -76,7 +77,7 @@ try:
     # (a) every instruction file the hook names exists, and every plugin path an instruction file names
     src = open(HOOK, encoding="utf-8").read()
     names = set(re.findall(r'instruction\("([\w.-]+\.md)"\)', src))
-    assert names == {"manager.md", "worker.md", "director.md", "review.md"}, names
+    assert names == {"manager.md", "worker.md", "director.md", "review.md", "try.md"}, names
     assert 'instruction("%s-%s.md" % (kind, half))' in src  # the worker's half: kind fix|build, phase look|build
     names |= {"%s-%s.md" % (k, h) for k in KINDS for h in HALVES}
     for name in sorted(names):
@@ -137,6 +138,11 @@ try:
         assert rule in m, rule[:60]
     assert "goal items and assumptions" in m and "four goal items" in read("confirm.md")
     print("manager.md: the P1 and P4 rules: ok")
+
+    skill = open(os.path.join(ROOT, "skills", "rehearse", "SKILL.md"), encoding="utf-8").read()  # 4.0.1
+    assert "no new job was started: do no work on the task" in skill and "started a rehearse job" not in skill
+    assert "A typed message with a question mark" in read("confirm.md")
+    print("the skill page claims no job by itself; confirm.md says a typed question is not an answer: ok")
 
     # (d) the activation context names the required first line
     a = Job("fix").activation
