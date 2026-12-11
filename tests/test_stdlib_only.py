@@ -3,7 +3,7 @@
 
     python3 tests/test_stdlib_only.py
 
-Imports every .py under hooks/, stage/, tracer/ and the bin/rehearse script in a clean interpreter
+Imports every .py under hooks/ and the bin/rehearse script in a clean interpreter
 (python3 -I -S: no user site, no site-packages, no PYTHON* variables) and fails if anything else got loaded.
 """
 import json
@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DIRS = [os.path.join(ROOT, d) for d in ("hooks", "stage", "bin", "tracer")]
+DIRS = [os.path.join(ROOT, d) for d in ("hooks", "bin")]
 
 CHILD = r'''
 import importlib.machinery, importlib.util, os, sys, json

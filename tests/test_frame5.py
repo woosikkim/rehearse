@@ -1,4 +1,5 @@
-"""Self-check for the 5.0 frame, step 1: the routing, the locked try, the result, the user's yes, the turn end.
+"""Self-check for the job: the activation, the locked try, the result, the user's yes, the check, the checker, the
+turn end, and an older job file that is never the current job.
 
     python3 tests/test_frame5.py
 
@@ -7,6 +8,7 @@ projects under a temp dir, CLAUDE_PLUGIN_DATA pointed there. No model calls. Eac
 """
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -121,30 +123,24 @@ class Proj:
 
 
 try:
-    # 1. routing at activation
+    # 1. one kind of job: every activation starts it in try, and no word after rehearse is read
     p = Proj()
     assert p.state()["frame"] == 5 and p.phase() == "try" and ctx(p.out).startswith("You are running a rehearse job")
-    for words, mode in (("long", "ask"), ("auto", "auto"), ("long auto", "auto")):
-        q = Proj(start="rehearse %s fix it" % words)
+    for prompt, task in (("rehearse long fix it", "long fix it"), ("rehearse auto fix it", "auto fix it"),
+                         ("rehearse max fix it", "max fix it"), ("rehearse long auto fix it", "long auto fix it"),
+                         ("rehearse Auto fix it", "Auto fix it"), ("/rehearse long build it", "long build it"),
+                         ("/rehearse:rehearse auto build it", "auto build it"), ("/rehearse build it", "build it"),
+                         ("rehearse: long story short", "long story short"),
+                         ("rehearse long-running export times out", "long-running export times out")):
+        q = Proj(start=prompt)
         s = q.state()
-        assert "frame" not in s and s["phase"] == "goal" and s["task"] == "fix it" and s["mode"] == mode, (words, s)
-    q = Proj(start="rehearse max fix it")
-    assert q.state() is None and "max is reserved" in q.out["systemMessage"]
-    q = Proj(start="rehearse fix it", env={"REHEARSE_FRAME": "4"})
-    assert "frame" not in q.state() and q.phase() == "goal" and "rehearse:director" in ctx(q.out)
-    q = Proj(start="rehearse: long story short")
-    assert q.state()["frame"] == 5 and q.state()["task"] == "long story short"
-    for task in ("long-running export times out", "auto-complete the form", "max-flow solver"):  # a word, not a mode
-        q = Proj(start="rehearse " + task)
-        assert q.state() and q.state().get("frame") == 5 and q.state()["task"] == task, (task, q.state())
-    for prompt, old in (("/rehearse long build it", True), ("/rehearse:rehearse auto build it", True),
-                        ("/rehearse build it", False)):
-        s = Proj(start=prompt).state()
-        assert s["task"] == "build it" and ("frame" not in s) == old and s["phase"] == ("goal" if old else "try"), prompt
-    q = Proj(start="rehearse auto long build it")
-    assert "frame" not in q.state() and q.state()["task"] == "build it" and q.state()["mode"] == "auto"
-    print("routing: plain is the new job in try; long, auto and the setting 4 the old job; max refused; the colon "
-          "form reads no word: ok")
+        assert s and s["frame"] == 5 and s["phase"] == "try" and s["task"] == task and "mode" not in s, (prompt, s)
+        assert ctx(q.out).startswith("You are running a rehearse job") and "director" not in ctx(q.out), prompt
+    for env in ({"REHEARSE_FRAME": "4"}, {"CLAUDE_PLUGIN_OPTION_FRAME": "4", "CLAUDE_PLUGIN_OPTION_MODE": "auto"}):
+        q = Proj(start="rehearse fix it", env=env)  # the removed settings change nothing
+        assert q.state()["frame"] == 5 and q.phase() == "try" and "mode" not in q.state(), env
+    print("one kind of job: long, auto and max are words of the task; the removed frame and mode settings change "
+          "nothing: ok")
 
     # 2. in try
     p = Proj()
@@ -158,18 +154,21 @@ try:
         f.write("X = 1\n")
     out = p.pre("Bash", command="python3 %s/helper.py" % scratch)
     assert denied(out) and "may not run while edits are locked" in text(out), out
-    p.rehearse("stage", "start")
-    for step in ("import sys", "sys.path.insert(0, %r)" % scratch):
-        assert "refused" not in p.rehearse("stage", "step", step)[0]
-    so, _ = p.rehearse("stage", "step", "import helper")
-    assert "refused: written during this rehearsal" in so, so
     for kind in ("rehearse:director", "rehearse:worker", "rehearse:reviewer"):
         assert denied(p.pre("Agent", subagent_type=kind, description="x", prompt="go")), kind
-    for cmd in ("plan", "ending", "run", "wait", "wrong", "tried", "review", "failed", "irreversible"):
-        assert "rehearse %s is not a command of this job" % cmd in p.rehearse(cmd)[0], cmd
-    q = Proj(start="rehearse long fix it")
-    for cmd in ("result", "yes", "check", "wall"):
-        assert "rehearse %s is not a command of this job" % cmd in q.rehearse(cmd)[0], cmd
+    usage = subprocess.run([sys.executable, BIN], capture_output=True, text=True, env=ENV, cwd=TMP).stdout
+    assert usage.startswith("rehearse: the plugin's commands.") and '"kind": "usage", "ok": false' in usage, usage
+    listed = set(re.findall(r"(?m)^  rehearse (\w+)", usage))
+    assert listed == {"result", "yes", "check", "wall", "fetch", "job", "feedback"}, listed
+    words = [(), ("plan", "--goal", "x"), ("nonsense",)] + [(cmd, "--stage", "1") for cmd in (
+        "plan", "ending", "run", "wait", "wrong", "tried", "review", "failed", "irreversible", "stage", "long", "auto")]
+    for args in words:
+        so, out = p.rehearse(*args)  # recorded under the job: the hook finds the record and adds nothing
+        assert so.split("REHEARSE-RESULT")[0] == usage.split("REHEARSE-RESULT")[0], (args, so)
+        assert '"kind": "usage", "ok": false' in so and p.phase() == "try" and out is None, (args, so, out)
+    rows = [json.loads(ln) for ln in open(os.path.join(p.state()["run_folder"], "results.jsonl"))]
+    assert len(rows) == len(words) and {(r["run"], r["kind"], r["ok"]) for r in rows} == {
+        (p.state()["run_id"], "usage", False)}, rows
     p.ev("PostToolUse", tool_name="WebSearch", tool_input={"query": "q"}, tool_response={"content": "r"})
     p.ev("SubagentStop", {"agent_type": "general-purpose", "agent_id": "g1"}, last_assistant_message="x")
     p.ev("PostToolUse", tool_name="Agent", tool_input={"subagent_type": "general-purpose"}, tool_response="x")
@@ -177,8 +176,8 @@ try:
     steps = [r for r in L.records(p.state()["run_folder"]) if "step" in r]
     assert [r["step"] for r in steps] == ["S%d" % i for i in range(1, len(steps) + 1)], steps
     assert {r["phase"] for r in steps} == {"try"} and steps[-2]["tool"] == "WebSearch" and steps[-1]["result"] == "job"
-    print("try: code locked until the yes, report.md the plugin's; a created file may not run, also through the "
-          "stage; every command a step; old agents and commands refused, new ones in an old job: ok")
+    print("try: code locked until the yes, report.md the plugin's; a created file may not run; every command a step; "
+          "the old agents refused; a removed command is an unknown word: the usage, which lists only what exists: ok")
 
     # 3. the result
     p = Proj()
@@ -450,6 +449,8 @@ try:
 
     p = building()
     p.ev("PostToolUse", tool_name="Write", tool_input={"file_path": p.j("count.py"), "content": SCRIPT}, tool_response={})
+    outside = os.path.join(TMP, "outside-%s.py" % p.sid)  # a code file outside the project: logged, never refused
+    p.ev("PostToolUse", tool_name="Write", tool_input={"file_path": outside, "content": "X = 1\n"}, tool_response={})
     assert denied(p.pre("Agent", **CHECKER)) and "is started in check" in text(p.pre("Agent", **CHECKER))
     check(p)
     assert denied(p.pre("Agent", subagent_type="rehearse:director", description="x", prompt="go"))
@@ -460,6 +461,7 @@ try:
         assert want in t["prompt"], want
     made = t["prompt"].split("## Files created or changed")[1].split("##")[0].splitlines()
     assert [x for x in made if x.endswith("count.py")] == ["- count.py"] and t["model"] == "opus", made
+    assert "- " + outside in made, made
     sp = p.state()["spawn"]
     assert sp["kind"] == "checker" and sp["fp"] == F.fingerprint(p.root) and not sp["background"]
     print("checker: refused before a passing check, old agents refused; started in check with the frame's prompt, the "
@@ -590,6 +592,73 @@ try:
     assert not any(w in so for w in ("stage", "strike", "worker", "director", "ending")), so
     print("no text sends the AI to rehearse stop; rehearse job shows the phase, next step, result, check and verdict "
           "only: ok")
+
+    # 10. a job file of an older version (the staged job, a 2.0.1 run file) is never the current job, never changed
+    for shape in ("staged", "2.0.1"):
+        p = Proj(start="list the items in items.txt")  # no job yet
+        rid = "20261201T000000000000Z-abcdef"
+        folder = p.j(".rehearsal", rid)
+        path = os.path.join(DATA, "sessions", p.sid, rid + ".json")
+        old = {"run_id": rid, "session_id": p.sid, "root": p.root, "run_folder": folder, "path": path, "created": [],
+               "produced": [], "fixtures": [], "notes": [], "prompts": [], "user_words": [], "results_read": 0}
+        old.update({"phase": "look", "stage": 1, "mode": "ask", "headless": False, "refusals": [], "ending": None,
+                    "stages": [{"name": "only", "kind": "fix", "line": "x", "inputs": [], "outputs": []}],
+                    "fp_activation": F.fingerprint(p.root), "fp_phase_entry": F.fingerprint(p.root)}
+                   if shape == "staged" else {"phase": "work", "ending": None, "round_open": False})
+        for f in (path, os.path.join(folder, "state.json")):
+            os.makedirs(os.path.dirname(f), exist_ok=True)
+            json.dump(old, open(f, "w"))
+        files = {f: open(f).read() for f in (path, os.path.join(folder, "state.json"))}
+        assert p.pre("Edit", file_path=p.j("main.py")) is None and p.pre("Bash", command="echo x > main.py") is None
+        assert p.bash("ls", "main.py") is None and p.prompt("yes") is None and p.ask("yes") is None
+        assert p.ev("PostToolUse", tool_name="WebSearch", tool_input={"query": "q"}, tool_response={"content": "r"}) is None
+        assert p.pre("Agent", subagent_type="rehearse:director", description="x", prompt="go") is None
+        assert p.ev("SubagentStop", {"agent_type": "rehearse:director", "agent_id": "d1"}, last_assistant_message="x") is None
+        assert p.fake("result", ok=True, rows=[]) is None and p.stop() is None
+        assert p.prompt("rehearse job")["systemMessage"] == "no active rehearse job"
+        assert "no active rehearse job in this directory" in p.rehearse("job")[0]
+        assert "no active rehearse job in this directory" in p.rehearse(*RESULT)[0]
+        assert "no job found in this directory or above it" in p.rehearse("feedback", "x")[0]
+        assert "no job found with id " + rid in p.rehearse("feedback", "--job", rid, "x")[0]
+        assert p.prompt("rehearse stop") is None
+        assert {f: open(f).read() for f in files} == files and not os.path.exists(path + ".lock")
+        assert sorted(os.listdir(folder)) == ["state.json"], os.listdir(folder)  # no log, no record, no report
+        p.prompt("rehearse list the items in items.txt")  # a new job starts as usual, after the old one
+        s = p.state()
+        assert s["run_id"] > rid and s["frame"] == 5 and s["phase"] == "try" and ctx(p.prompt("rehearse job")), s
+        assert denied(p.pre("Edit", file_path=p.j("main.py"))) and {f: open(f).read() for f in files} == files
+    print("an older job file, even one left unfinished, is ignored: no lock, no log, no message, no active job for "
+          "the commands; a new job starts as usual and the old file is never changed: ok")
+
+    # 11. an older-version job file is treated as if it were not there: newer than the job, or in a subfolder
+    STAGES = [{"name": "only", "kind": "fix", "line": "x"}]
+    SHAPES = {"staged": dict(phase="build", stage=1, mode="ask", stages=STAGES),
+              "staged, ended not fixed": dict(phase="done.not_fixed", stage=1, mode="ask", stages=STAGES),
+              "2.0.x run": dict(phase="work", ending=None, round_open=False)}
+    for shape, sub in [(x, y) for x in SHAPES for y in ("", "sub")]:
+        p = Proj()  # a job in try, left by a session that has ended
+        p.bash("cat items.txt", ITEMS)  # S1
+        s = p.state()
+        rid, here = "29991231T000000000000Z-abcdef", os.path.normpath(p.j(sub))  # newer than every job here
+        path, folder = os.path.join(DATA, "sessions", "old-" + p.sid, rid + ".json"), os.path.join(here, ".rehearsal", rid)
+        old = dict(SHAPES[shape], run_id=rid, session_id="old-" + p.sid, root=here, run_folder=folder, path=path)
+        for f in (path, os.path.join(folder, "state.json")):
+            os.makedirs(os.path.dirname(f), exist_ok=True)
+            json.dump(old, open(f, "w"))
+        planted = {f: open(f, "rb").read() for f in (path, os.path.join(folder, "state.json"))}
+
+        def cli(*args):
+            return subprocess.run([sys.executable, BIN, *args], cwd=here, capture_output=True, text=True, env=ENV).stdout
+        assert "rehearse job %s · phase try" % s["run_id"] in cli("job"), (shape, sub)
+        so = cli(*RESULT)
+        p.bash(shlex.join(["rehearse", *RESULT]), so)
+        assert p.state()["result"]["rows"][0]["value"] == "apple 3", (shape, sub, so)
+        so = cli("feedback", "x")
+        side = os.path.splitext(s["path"])[0] + ".feedback.jsonl"
+        assert "feedback for job " + s["run_id"] in so and [json.loads(x)["line"] for x in open(side)] == ["x"], so
+        assert {f: open(f, "rb").read() for f in planted} == planted and os.listdir(folder) == ["state.json"], shape
+    print("an older-version job file is treated as if it were not there, newer than the job or in a subfolder, a "
+          "staged job unfinished or ended not fixed or a 2.0.x run: rehearse job, result and feedback reach the job: ok")
 except BaseException:
     log = os.path.join(DATA, "hook-errors.log")
     if os.path.exists(log):

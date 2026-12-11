@@ -1,7 +1,6 @@
-"""rehearse 5.0, the new frame: the try, the result, the user's yes, the check, the checker, the report.
+"""rehearse 5.0, the job: the try, the result, the user's yes, the check, the checker, the report.
 
-The job file is made by S.new_run unchanged, then marked frame 5 in phase try. The hook comes here only for a job
-with frame 5, so a job without it never reaches this module. bin/rehearse asks `refused` before a command prints
+The job file is made by S.new_run, marked frame 5 in phase try. bin/rehearse asks `refused` before a command prints
 anything; the hook asks again past it, sources and all, so a printed or appended result line meets the same rule.
 """
 import json
@@ -10,7 +9,6 @@ import re
 
 import ending as E
 import fingerprint as F
-import gates as G
 import log as L
 import provenance as P
 import state as S
@@ -21,10 +19,8 @@ VERDICTS = {"PASS": "end.passed", "SEND_BACK": "make", "CANNOT_CHECK": "end.not_
 
 
 def start(s):
-    """Mark a job from S.new_run as frame 5 in try; return the activation's line about who can answer."""
-    with S.locked(s) as cur:
-        cur.update(frame=5, phase="try")
-    if S.headless(cur):
+    """The activation's line about who can answer."""
+    if S.headless(s):
         return "headless: nobody is there to answer; after the result, rehearse yes with no words"
     return "a person is there: after the result, show them its table, ask once, then stop and wait"
 
@@ -40,7 +36,7 @@ def refused(s, kind, says=None, rows=None, line=None):
     in its cited source (a regex matches it). The yes: one whole message the user sent after the result was registered
     (stamps from the job file, never a raw clock), and not a question. The check: its command starts the listed
     scripts and nothing else, read from the project root, where it runs. Wall: what is needed, after a logged web
-    search, or the recorded reason when web search is off (gates.no_websearch)."""
+    search, or the recorded reason when web search is off (no_websearch)."""
     want = {"check": ("make",), "wall": ("try", "make", "check")}.get(kind, ("try",))
     if s.get("phase") not in want:
         return "rehearse %s is accepted in %s; the job is in %s" % (kind, ", ".join(want), s.get("phase"))
@@ -49,8 +45,8 @@ def refused(s, kind, says=None, rows=None, line=None):
         if not (isinstance(needed, str) and needed.strip()):
             return "say what is needed: rehearse wall '<what is needed>' --cite step:S<n>"
         if reason is not None:
-            return G.no_websearch(s, str(reason).strip()) if str(reason).strip() else "--no-websearch needs the reason"
-        web = L.search_steps(s["run_folder"], web=True)
+            return no_websearch(s, str(reason).strip()) if str(reason).strip() else "--no-websearch needs the reason"
+        web = L.search_steps(s["run_folder"])
         if not (isinstance(cite, str) and cite.startswith("step:") and cite[5:] in web):
             return "cite a logged web search: --cite step:S<n> (%s)" % (", ".join(sorted(web)) or "none yet")
         return None
@@ -91,8 +87,20 @@ def refused(s, kind, says=None, rows=None, line=None):
     return None
 
 
+def no_websearch(s, reason):
+    """A reason for citing no WebSearch is accepted only when the job was activated with WebSearch declared
+    unavailable (the websearch setting; REHEARSE_WEBSEARCH=0), and never when the log shows one was made."""
+    if s.get("websearch", True):
+        return ("--no-websearch is refused: WebSearch is available in this environment (the websearch setting; "
+                "REHEARSE_WEBSEARCH=0 declares it unavailable); cite a WebSearch step")
+    web = L.search_steps(s["run_folder"])
+    if web:
+        return "--no-websearch is refused: WebSearch was used in this run (%s); cite a WebSearch step" % ", ".join(sorted(web))
+    return None
+
+
 def apply(cur, res, msgs):
-    """A frame-5 job's command result; every old kind is ignored here. True when the record is refused."""
+    """A command result; a kind without a record of its own (job, feedback) changes nothing. True when refused."""
     kind = res.get("kind")
     if kind == "fetch" and res.get("ok") and isinstance(res.get("fixture"), str):
         cur["fixtures"].append(res["fixture"])
@@ -139,8 +147,8 @@ def listed(xs, a, b):
 
 
 def end(cur, phase, msgs):
-    """End the job in `phase` with report.md written from the record, never by the AI. Not done.*: the old hook skips
-    a done.* job, and report.md must stay the plugin's until the turn ends; turn_end closes it then."""
+    """End the job in `phase` with report.md written from the record, never by the AI. report.md stays the
+    plugin's until the turn ends; turn_end closes the job then."""
     cur["phase"] = phase
     v, c, st, r = cur.get("verdict") or {}, cur.get("check"), cur.get("wall") or {}, cur.get("result")
     need = st.get("needed") or "; ".join(str(x.get("what") if isinstance(x, dict) else x)
@@ -175,10 +183,8 @@ def moved(s, snap, now):
 
 
 def agent(p, s, H):
-    """The Agent tool's events and SubagentStop in a frame-5 job; H is the hook module (deny, updated, context, drain,
+    """The Agent tool's events and SubagentStop in a job; H is the hook module (deny, updated, context, drain,
     instruction, option). A start is recorded at its pre event, so a background one is too."""
-    if s["phase"].startswith("done") or s.get("closed"):
-        return None
     event, tin = p["hook_event_name"], p.get("tool_input") if isinstance(p.get("tool_input"), dict) else {}
     if event == "SubagentStop":
         return verdict(s, p) if p.get("agent_type") == CHECKER else None
@@ -200,7 +206,7 @@ def agent(p, s, H):
 def checker_start(s, tin, H):
     """Only in check, one at a time, on the code the check passed; the frame writes the prompt."""
     with S.locked(s) as cur:
-        H.drain(cur, None)  # a check result the post hook missed
+        H.drain(cur)  # a check result the post hook missed
     if S.running(cur) == "checker":
         return H.deny(cur, "the checker still runs in the background: end your turn and wait for its notification")
     if cur["phase"] != "check":
@@ -228,7 +234,7 @@ def checker_start(s, tin, H):
                      + ["", "## Files created or changed in this job"] + ["- " + x for x in made]
                      + ["", "## The log of every step", os.path.join(folder, "log.md")])
     # only these fields: an isolation or a name the AI asked for would put the checker on another tree
-    return H.updated({k: tin.get(k) for k in ("subagent_type", "description")}, text, H.option("DIRECTOR_MODEL", "opus"))
+    return H.updated({k: tin.get(k) for k in ("subagent_type", "description")}, text, H.option("CHECKER_MODEL", "opus"))
 
 
 def last_verdict(text):
@@ -278,7 +284,7 @@ def verdict(s, p):
 
 
 def job_text(s):
-    """`rehearse job` for a frame-5 job: only what means something here."""
+    """What `rehearse job` prints, and what the hook answers when the user types it as a prompt."""
     r, c, v = s.get("result"), s.get("check"), s.get("verdict")
     return "\n".join(["rehearse job %s · phase %s" % (s["run_id"], s["phase"]), "next: " + S.next_step(s),
                       "result: " + ("%d row(s)" % len(r["rows"]) if r else "none"),
@@ -292,12 +298,12 @@ def job_text(s):
 def untraced(s, check):
     """Check B: the parts that fail, each with why. A part's text must be in a listed script and in its cited step,
     the command or its logged output. That step must not have failed (Claude Code's error text for a failed call
-    starts "Exit code"), nor be a rehearse result, ending, run or check, nor name a listed script: a step that wrote
-    or printed the script holds all of its text."""
+    starts "Exit code"), nor be a rehearse result or check, nor name a listed script: a step that wrote or printed
+    the script holds all of its text."""
     names = [re.compile(r"(?<![\w.-])%s(?![\w.-])" % re.escape(os.path.basename(x))) for x in check["scripts"]]
     texts = [open(os.path.join(s["root"], x), encoding="utf-8", errors="replace").read() for x in check["scripts"]]
     steps = {"step:" + r["step"]: r for r in L.records(s["run_folder"])
-             if "step" in r and r.get("result") not in ("ending", "run", "result", "check")}
+             if "step" in r and r.get("result") not in ("result", "check")}
     bad = []
     for p in check["parts"]:
         r = steps.get(p["cite"])
@@ -313,8 +319,8 @@ def untraced(s, check):
 
 
 def turn_end(s):
-    """Why the turn may not end now, or None (`rehearse stop` always ends the job). A job that ended is closed here,
-    as the old frame's is at its last Stop: a later `rehearse stop` cannot cancel it, later work is not logged in it."""
+    """Why the turn may not end now, or None (`rehearse stop` always ends the job). A job that ended is closed here:
+    a later `rehearse stop` cannot cancel it, later work is not logged in it."""
     if s["phase"].startswith("end."):
         with S.locked(s) as cur:
             cur["closed"] = True

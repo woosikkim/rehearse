@@ -1,7 +1,7 @@
 {
   "name": "rehearse",
   "version": "5.0.0",
-  "description": "The AI does the job by hand with direct commands and shows you the real result; after your yes it writes a script only from steps it saw work, and an independent checker judges it. Start a prompt with 'rehearse'; 'rehearse long' keeps the staged job for longer work.",
+  "description": "The AI does the job by hand with direct commands and shows you the real result; after your yes it writes a script only from steps it saw work, and an independent checker judges it. Start a prompt with 'rehearse'.",
   "license": "MIT",
   "keywords": [
     "skill",
@@ -15,47 +15,17 @@
   },
   "repository": "https://github.com/woosikkim/rehearse",
   "userConfig": {
-    "frame": {
+    "checker_model": {
       "type": "string",
-      "title": "Default job",
-      "description": "5 (default): a plain `rehearse <task>` starts the try-first job. 4: every job is the staged job of version 4. `rehearse long <task>` starts the staged job either way.",
-      "default": "5"
-    },
-    "mode": {
-      "type": "string",
-      "title": "Default mode",
-      "description": "ask (default): you confirm the goal, the plan and each ending. auto: the goal, the plan and the job ending are confirmed up front, then nothing is asked; later endings and judgment calls are accepted as registered and listed as chosen on your behalf. A mode word right after `rehearse` overrides this for one job.",
-      "default": "ask"
-    },
-    "loop_breaker_rounds": {
-      "type": "number",
-      "title": "Loop breaker rounds",
-      "description": "Failing runs in a row before edits lock again.",
-      "default": 2
-    },
-    "director_model": {
-      "type": "string",
-      "title": "Director model",
-      "description": "The model the director and the checker run on.",
-      "default": "opus"
-    },
-    "reviewer_model": {
-      "type": "string",
-      "title": "Reviewer model",
-      "description": "The model the reviewer (fresh eyes on a stopped worker's log) runs on; the director's by default.",
+      "title": "Checker model",
+      "description": "The model the checker runs on.",
       "default": "opus"
     },
     "websearch": {
       "type": "boolean",
       "title": "WebSearch available",
-      "description": "Whether the WebSearch tool is available in this environment. A tried route or a review must cite a logged WebSearch; only when this is off may a record carry --no-websearch '<reason>' instead.",
+      "description": "Whether the WebSearch tool is available in this environment. rehearse wall must cite a logged WebSearch; only when this is off may it carry --no-websearch '<reason>' instead.",
       "default": true
-    },
-    "worker_model": {
-      "type": "string",
-      "title": "Worker model",
-      "description": "The model the look and build workers run on.",
-      "default": "sonnet"
     }
   }
 }
