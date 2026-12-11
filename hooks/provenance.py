@@ -1,7 +1,7 @@
 """Where files come from and what a shell command runs. A recorder: it resolves, it never refuses.
 
 parse(command, cwd) splits a Bash command into segments and returns, for each one, the program
-position (what actually runs), the test runner it is, and the files it writes: targets the agent
+position (what actually runs) and the files it writes: targets the agent
 writes itself (redirection, tee, cp, mv, ln, install, dd, curl -o/-O, wget -O, a text tool's -o,
 sed/perl -i, patch) and outputs a program produces for it (a compiler's, linker's or packager's -o).
 """
@@ -26,17 +26,6 @@ TEXT_TOOLS = {"sort", "uniq", "jq", "yq", "pandoc", "iconv", "cut", "tr", "awk",
 
 def realpath(cur, path):
     return os.path.realpath(os.path.join(cur, os.path.expanduser(str(path))))
-
-
-REHEARSE_CALL = re.compile(r"(?:^|[\s;&|(])(?:\S*rehearse|\$\w+)\s+(?:plan|ending|run|fetch|job|wait|wrong|irreversible|feedback|stage|tried|review|failed)\b")
-
-
-def invocations(cmd):
-    """How many rehearse commands the text runs, each expected to write a result (quoted text and heredoc
-    bodies blanked, so `grep 'rehearse ending' log.md` and a script fed on stdin do not count)."""
-    bare = HEREDOC.sub(lambda m: " " * len(m.group(0)), cmd)
-    bare = QUOTED.sub(lambda q: q.group(0)[0] + "_" * (len(q.group(0)) - 2) + q.group(0)[-1], bare)
-    return len(REHEARSE_CALL.findall(bare))
 
 
 def segments(cmd):
@@ -76,31 +65,31 @@ def resolve_module(name, cur):
 
 
 def _position(args, cur):
-    """(program position, test runner) for an argv with redirections already removed."""
+    """The program position for an argv with redirections already removed."""
     if not args:
-        return None, None
+        return None
     prog, rest = args[0], args[1:]
     name = base_name(prog)
     positional = [a for a in rest if not a.startswith("-")]
     if name in LAUNCHERS and (LAUNCHERS[name] is None or rest[:1] == [LAUNCHERS[name]]):
         return _position([a for a in (rest if LAUNCHERS[name] is None else rest[1:]) if not a.startswith("-")], cur)
     if name in ("pytest", "py.test"):
-        return (realpath(cur, positional[0]) if positional else None), "pytest"
+        return realpath(cur, positional[0]) if positional else None
     if name in TEST_SUBCOMMANDS and rest[:1] == [TEST_SUBCOMMANDS[name]]:
-        return name, name + " test"
+        return name
     if name in ("source", "."):
-        return (realpath(cur, rest[0]) if rest else None), None
+        return realpath(cur, rest[0]) if rest else None
     if name in INTERPRETERS:
         if any(a in INLINE for a in rest) or not positional or positional[0] == "-":
-            return None, None  # inline code or stdin: no file runs
+            return None  # inline code or stdin: no file runs
         if name == "python" and rest[:1] == ["-m"] and len(rest) > 1:
             mod = rest[1]
             if mod in PY_RUNNERS:
                 after = [a for a in rest[2:] if not a.startswith("-")]
-                return (realpath(cur, after[0]) if after else None), mod
-            return resolve_module(mod, cur) or mod, None
-        return realpath(cur, positional[0]), None
-    return (realpath(cur, prog) if "/" in prog else prog), None
+                return realpath(cur, after[0]) if after else None
+            return resolve_module(mod, cur) or mod
+        return realpath(cur, positional[0])
+    return realpath(cur, prog) if "/" in prog else prog
 
 
 def _writes(prog, args, cur):
@@ -133,7 +122,7 @@ def _writes(prog, args, cur):
 
 
 def parse(command, cwd):
-    """One dict per segment: prog (basename), pp (program position), runner, targets, outputs, cwd."""
+    """One dict per segment: prog (basename), pp (program position), targets, outputs."""
     out = []
     cur = cwd
     for seg in segments(HEREDOC.sub(r"<<\3", command or "")):
@@ -153,8 +142,6 @@ def parse(command, cwd):
                 continue
             argv.append(args[k])
             k += 1
-        pp, runner = _position(argv, cur)
         targets, outputs = _writes(os.path.basename(prog), args, cur)
-        out.append({"prog": os.path.basename(prog), "pp": pp, "runner": runner,
-                    "targets": targets, "outputs": outputs, "cwd": cur})
+        out.append({"prog": os.path.basename(prog), "pp": _position(argv, cur), "targets": targets, "outputs": outputs})
     return out

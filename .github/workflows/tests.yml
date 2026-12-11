@@ -1,6 +1,6 @@
 name: tests
 
-# The deterministic suite only: hook scenario tests, stage tests, role checks. Standard library, no model calls.
+# The deterministic suite only: hook scenario tests and role checks. Standard library, no model calls.
 # The plugin evals (claude plugin eval) call a model and need credentials; they are run by hand and never here.
 
 on:
