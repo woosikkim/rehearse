@@ -25,7 +25,7 @@ import provenance as P  # noqa: E402
 import state as S  # noqa: E402
 
 EDIT_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
-ACTIVATE = re.compile(r"^(?:/rehearse(?::rehearse)?(?:\s+|$)|rehearse(?:\s*:\s*|\s+))(.*)$", re.I | re.S)
+ACTIVATE = re.compile(r"^(?:/rehearse(?::rehearse)?(?:\s+|$)|(?:rehearse|diy)(?:\s*:\s*|\s+))(.*)$", re.I | re.S)
 LONG_RUN = re.compile(r"(?:^|[\s;&|(])(?:\S*rehearse|\$\w+)\s+check\b")
 BIN = os.path.join(os.path.dirname(HERE), "bin", "rehearse")
 BASH_CAP_MS = 600000  # Claude Code's largest Bash timeout; rehearse check gets it so a slow script is not cut off

@@ -1,7 +1,7 @@
 {
   "name": "rehearse",
   "version": "6.0.0",
-  "description": "The AI does the job by hand with direct commands and shows you the real result; after your yes it writes a script only from steps it saw work, and an independent checker judges it. Start a prompt with 'rehearse'.",
+  "description": "The AI does the job by hand with direct commands and shows you the real result; after your yes it writes a script only from steps it saw work, and an independent checker judges it. Start a prompt with 'rehearse', or with 'DIY' (short for 'do it yourself'), which works the same.",
   "license": "MIT",
   "keywords": [
     "skill",
