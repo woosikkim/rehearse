@@ -170,7 +170,7 @@ Several version 2 mechanisms only stood in for a missing manager, so they are go
 
 ### Version 5: do it first, then write it down
 
-Version 4 made the direct look one stage of a larger process, and the AI could still write a script where one plain command would have shown the answer. Version 5 turns the order around: the AI does the job itself, you see the real result, and the script is only the written-down form of steps that already worked. It is a new, shorter order built from the old parts (the lock, the log, the independent judge), with a size limit set before the build, so it could not grow one rule at a time again. The staged job of versions 3 and 4 was removed later, because it was not efficient. Words such as `long` or `auto` after `rehearse` are now part of the task.
+Version 4 made the direct look one stage of a larger process, and the AI could still write a script where one plain command would have shown the answer. Version 5 turns the order around: the AI does the job itself, you see the real result, and the script is only the written-down form of steps that already worked. It is a new, shorter order built from the old parts (the lock, the log, the independent judge), with a size limit set before the build, so it could not grow one rule at a time again. Version 6 removed the staged job of versions 3 and 4, because it was not efficient. Words such as `long` or `auto` after `rehearse` are now part of the task.
 
 ### Trade-offs
 

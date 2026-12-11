@@ -1,4 +1,4 @@
-"""rehearse 5.0, the job: the try, the result, the user's yes, the check, the checker, the report.
+"""rehearse, the job: the try, the result, the user's yes, the check, the checker, the report.
 
 The job file is made by S.new_run, marked frame 5 in phase try. bin/rehearse asks `refused` before a command prints
 anything; the hook asks again past it, sources and all, so a printed or appended result line meets the same rule.
