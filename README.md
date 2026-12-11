@@ -75,14 +75,14 @@ Install it in Claude Code:
 
 Claude Code does not update plugins from third-party marketplaces on its own by default. To get a new version, run `claude plugin update rehearse@rehearse` in your shell, or turn on **Enable auto-update** for this marketplace under `/plugin` → **Marketplaces**. A session that is already running keeps the version it loaded until you restart it or run `/reload-plugins`.
 
-Start a prompt with the word `rehearse` and say what you want:
+Start a prompt with the word `rehearse` and say what you want. `DIY` (short for "do it yourself") works the same as `rehearse`:
 
 ```
 rehearse a script that saves every product name and price from https://example.com/shop to products.csv
 rehearse the March total in the monthly report is wrong
 ```
 
-A job starts only when your own message begins with `rehearse` or `/rehearse`. You'll see a line saying that rehearse is on. To end a job at any time, type `rehearse stop`. Start in the project's own folder: in a folder too big to snapshot in 20 seconds, rehearse says so and starts no job.
+A job starts only when your own message begins with `rehearse`, `/rehearse` or `DIY`. You'll see a line saying that rehearse is on. To end a job at any time, type `rehearse stop` or `DIY stop`. Start in the project's own folder: in a folder too big to snapshot in 20 seconds, rehearse says so and starts no job.
 
 **Needs:** Claude Code, Python 3 and `curl`.
 

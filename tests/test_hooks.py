@@ -176,6 +176,36 @@ try:
     assert p.state()["phase"] == "done.cancelled" and "cancelled by user" in p.state()["notes"]
     print("activation: ok")
 
+    # ---------------- DIY ("do it yourself") is the same start word as rehearse ----------------
+    for t, task in (("DIY fix the report", "fix the report"), ("DIY: fix the report", "fix the report"),
+                    ("diy fix it", "fix it"), ("Diy:fix it", "fix it"), ("DIY\nfix it", "fix it")):
+        q = Proj({})
+        out = q.prompt(t)
+        s = q.state()
+        assert s and s["frame"] == 5 and s["phase"] == "try" and s["task"] == task and s["request"] == t, (t, s)
+        assert "[rehearse] job %s activated" % s["run_id"] in ctx(out), t
+        assert out["systemMessage"] == "rehearse is on — type `rehearse stop` to stop", t
+    q = Proj({})
+    assert "no active rehearse job" in ctx(q.prompt("DIY job")) and q.state() is None
+    q.prompt("DIY: fix the report")
+    rid = q.state()["run_id"]
+    out = q.prompt("diy job")
+    assert "phase try" in ctx(out) and "phase try" in out["systemMessage"], out
+    q.prompt("DIY fix something else")  # while a job is active: the user's words, never a second job
+    s = q.state()
+    assert s["run_id"] == rid and s["user_words"][-1]["text"] == "DIY fix something else" and s["phase"] == "try"
+    assert len([n for n in os.listdir(os.path.dirname(s["path"])) if n.endswith(".json")]) == 1
+    assert q.prompt("DIY stop because x")["systemMessage"] == "rehearse stopped (job %s cancelled)" % rid
+    s = q.state()
+    assert s["phase"] == "done.cancelled" and s["stop_reason"] == "because x", s
+    q = Proj({})
+    for t in ("DIYer tips for the garden", "diy-kit list", "DIYS x", "DIY", "/diy fix it", "do it yourself: fix it",
+              "do it yourself fix the report", "Do it yourself", "I will DIY this", "please DIY fix it", "DIY stop",
+              "<task-notification>DIY fix it</task-notification>",
+              '<teammate-message teammate_id="t">DIY fix it</teammate-message>'):
+        assert q.prompt(t) is None and q.state() is None, t
+    print("DIY starts, stops and answers job as rehearse does, at the start of the user's own message only: ok")
+
     # ---------------- messages that are not the user's, and rehearse job typed as a prompt ----------------
     NOTE = "<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n</task-notification>"
     WRAPPED = (NOTE, "  " + NOTE, "<system-reminder>x</system-reminder>",
