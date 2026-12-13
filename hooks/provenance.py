@@ -98,7 +98,7 @@ def _writes(prog, args, cur):
         nxt = args[k + 1] if k + 1 < len(args) else ""
         if t in {">", ">>", ">|", "&>", "&>>"} or (t == ">&" and not re.fullmatch(r"\d+|-", nxt)):
             targets.append(nxt)
-        elif t in {"-o", "--output"} or (prog == "curl" and re.fullmatch(r"-[A-Za-z]*o", t)) \
+        elif t in {"-o", "--output"} and prog != "grep" or (prog == "curl" and re.fullmatch(r"-[A-Za-z]*o", t)) \
                 or (prog == "wget" and t == "-O"):
             (targets if prog in ("curl", "wget") or prog in TEXT_TOOLS else outputs).append(nxt)
         elif t.startswith("--output="):

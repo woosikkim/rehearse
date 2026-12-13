@@ -224,11 +224,13 @@ def end(cur, phase, msgs):
     need = st.get("needed") or "; ".join(str(x.get("what") if isinstance(x, dict) else x)
                                           for x in v.get("findings") or []) or "the checker named nothing"
     made = F.code_change(cur["fp_activation"], F.fingerprint(cur["root"])) if phase == "end.by_hand" else []
-    lines = [{"end.passed": "passed", "end.by_hand": "done by hand: " + (
+    o = cur.get("open") or []  # what nothing here could settle: never a plain pass, listed first
+    lines = [{"end.passed": "passed" + (" with %d open question(s)" % len(o) if o else ""),
+              "end.by_hand": "done by hand: " + (
                   "no script was checked; files created or changed in this job: " + ", ".join(made) if made else
                   "no script was built"),
-              "end.not_verified": "not verified: " + need, "end.not_fixed": "not fixed: " + need}[phase],
-             "", "## The request", cur.get("request") or "", "", "## The user's yes"]
+              "end.not_verified": "not verified: " + need, "end.not_fixed": "not fixed: " + need}[phase]] + (
+        ["open questions:"] if o and phase != "end.passed" else []) + ["- " + q for q in o] + ["", "## The request", cur.get("request") or "", "", "## The user's yes"]
     lines += [y["says"]] if y.get("says") else [
         "no person saw the result; the checker wrote what must be true and approved the values"] + listed(
         y.get("notes") or [], "what", "risk") if y else [
@@ -253,7 +255,8 @@ def end(cur, phase, msgs):
     path = os.path.join(cur["run_folder"], "report.md")
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
-    msgs.append("the job ended (%s); the plugin wrote %s: show it to the user, then end the turn" % (lines[0], path))
+    msgs.append("the job ended (%s); the plugin wrote %s: show it to the user, %sthen end the turn" % (
+        lines[0], path, "its open questions first, " if o else "") + "".join("\n- " + q for q in o))
     return False
 
 
@@ -331,6 +334,8 @@ def checker_start(s, tin, H):
         text += ["", "## Steps that used code built in this job"] + ["- %s uses %s" % x for x in sorted(own.items())]
     if cur.get("checker_notes"):
         text += ["", "## Notes from earlier checker visits"] + listed(cur["checker_notes"], "what", "risk")
+    if cur.get("open"):
+        text += ["", "## Open questions from earlier visits"] + ["- " + q for q in cur["open"]]
     if not before:
         edits = {os.path.realpath(os.path.join(cur["root"], r["edit"])) for r in L.records(folder) if "edit" in r}
         made = sorted(set(F.code_change(cur["fp_activation"], now)) | {  # one name per file: relative inside the root
@@ -368,6 +373,8 @@ def verdict(s, p):
            for x in v.get("lines") if isinstance(x, str)] if isinstance(v.get("lines"), list) else []
     new = list(dict.fromkeys(x for x in new if x))  # what must be true; an echoed "L1:" or "(L1)" label is not part of it
     got = {k: v[k] if isinstance(v.get(k), list) else [v[k]] if v.get(k) else [] for k in ("findings", "notes")}
+    opn = [v["open"]] if isinstance(v.get("open"), str) else v.get("open")  # one question may come as a string
+    opn = [" ".join(x.split()) for x in opn if isinstance(x, str) and x.strip()] if isinstance(opn, list) else None
     msgs = []
     with S.locked(s) as cur:
         sp = cur.get("spawn") or {}  # read under the lock: a second stop cannot overwrite the first
@@ -379,8 +386,11 @@ def verdict(s, p):
         stale = sp.get("seen") != seen(cur) or cur["phase"] != ("try" if before else "check")  # not what it was shown
         gone = [] if stale else F.code_change(cur.get("fp_try") or cur["fp_activation"], now) if before else moved(
             cur, sp, now)
-        if word in VERDICTS and not stale and not gone:  # what it settled reaches the later visits
+        counted = word in VERDICTS and not stale and not gone
+        if counted:  # what it settled reaches the later visits
             cur.setdefault("checker_notes", []).extend(got["notes"])
+            if opn is not None:  # what nothing here can settle: replaced like the lines, kept when left out
+                cur["open"] = opn
         if stale:
             msgs.append("this checker was shown other rows or lines, or another phase, than the job holds now: its "
                         "verdict approves nothing. Next: " + S.next_step(cur))
@@ -429,6 +439,9 @@ def verdict(s, p):
                             + "\n".join(listed(got["findings"], "what", "evidence")))
             else:
                 end(cur, VERDICTS[word], msgs)
+        if counted and opn and not cur["phase"].startswith("end."):  # an ending lists them itself
+            msgs[0] += "\nopen questions nothing here settles (cover each reading where that is cheap):\n" + "\n".join(
+                "- " + q for q in opn)
         cur["checker_note"] = msgs[0]
     return None
 
@@ -436,7 +449,11 @@ def verdict(s, p):
 def job_text(s):
     """What `rehearse job` prints, and what the hook answers when the user types it as a prompt."""
     r, c, v = s.get("result"), s.get("check"), s.get("verdict")
-    return "\n".join(["rehearse job %s · phase %s" % (s["run_id"], s["phase"]), "next: " + S.next_step(s),
+    o = s.get("open") or []
+    head = ["%s%d open question(s):" % ("passed with " if s["phase"] == "end.passed" else "", len(o))] + [
+        "- " + q for q in o] if o else []
+    return "\n".join(["rehearse job %s · phase %s" % (s["run_id"], s["phase"])] + head
+                     + ["next: " + S.next_step(s),
                       "result: " + ("%d row(s)" % len(r["rows"]) if r else "none"),
                       "yes: " + ("recorded" if s.get("yes") else "not yet"),
                       "check: " + ("A %s of %d rows, B %d parts" % (c["a"], len(r["rows"]), c["b"]) if c else "none"),

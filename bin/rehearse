@@ -99,7 +99,9 @@ def cmd_result(s, argv):
     ap.add_argument("--cite", action="append", default=[])
     try:
         a = ap.parse_args(argv)
-    except SystemExit:
+    except SystemExit as x:
+        if x.code == 0:  # argparse printed the help: a help row, never a failed one
+            return result(s["run_id"], "help", ok=True)
         return result(s["run_id"], "result", ok=False, error="bad arguments: --expect '<what>' <check> '<value>' "
                                                               "--cite <source> ...")
     rows = [{"requirement": w, "check": c, "value": v, "cite": cite} for (w, c, v), cite in zip(a.expect, a.cite)]
@@ -118,7 +120,9 @@ def cmd_yes(s, argv):
     ap.add_argument("--once", action="store_true")
     try:
         a = ap.parse_args(argv)
-    except SystemExit:
+    except SystemExit as x:
+        if x.code == 0:  # argparse printed the help: a help row, never a failed one
+            return result(s["run_id"], "help", ok=True)
         return result(s["run_id"], "yes", ok=False, error="bad arguments: --says '<the user's whole message>' [--once]")
     why = F5.refused(s, "yes", a.says)
     if why:
@@ -137,7 +141,9 @@ def cmd_check(s, argv):
         ap.add_argument(name, action="append", default=[])
     try:
         a = ap.parse_args(argv)
-    except SystemExit:
+    except SystemExit as x:
+        if x.code == 0:  # argparse printed the help: a help row, never a failed one
+            return result(s["run_id"], "help", ok=True)
         return result(s["run_id"], "check", ok=False, error="bad arguments: --run '<cmd>' --script <file> "
                                                              "--part '<text>' --cite step:S<n> ...")
     c = {"cmd": a.run, "scripts": a.script, "parts": [{"text": t, "cite": x} for t, x in zip(a.part, a.cite)]}
@@ -171,7 +177,9 @@ def cmd_wall(s, argv):
     ap.add_argument("--no-websearch", dest="reason")
     try:
         a = ap.parse_args(argv)
-    except SystemExit:
+    except SystemExit as x:
+        if x.code == 0:  # argparse printed the help: a help row, never a failed one
+            return result(s["run_id"], "help", ok=True)
         return result(s["run_id"], "wall", ok=False, error="bad arguments: rehearse wall '<what is needed>' "
                                                              "--cite step:S<n>")
     line = {"needed": a.needed, "cite": a.cite, "reason": a.reason}
@@ -235,6 +243,9 @@ def main():
         print("no active rehearse job in this directory or above it")
         return result(None, kind, ok=False, error="no run")
     FOLDER = s["run_folder"]
+    if kind in ("fetch", "job") and sys.argv[2:] in (["-h"], ["--help"]):  # no parser of their own: the same help
+        print(__doc__)
+        return result(s["run_id"], "help", ok=True)
     cmds[kind](s, sys.argv[2:])
 
 

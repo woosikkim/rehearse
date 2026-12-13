@@ -95,7 +95,7 @@ A job starts only when your own message begins with `rehearse`, `/rehearse` or `
 - **The way back.** If the AI finds after the yes that the result was wrong, it registers a new one. Your files lock again and the new result needs a new yes. The report says how many times this happened.
 - **Build and two automatic checks.** The AI writes the script. The first check runs it and compares what it prints with the result you agreed to. The second takes each outside part of the script that the AI lists (an address, a header, a field name, a command) and finds it in a logged step that tried it.
 - **The checker.** A second AI that cannot edit files reruns the script, reads it, checks each part of your request, and looks for cheating and for parts no step saw work. It passes the work, sends it back with what it found, or says it cannot check it.
-- **Report.** The plugin writes it from its own record. The first line is `passed`, `done by hand`, `not verified` or `not fixed`. Below it are your request, your yes, the result, the check counts and the checker's verdict with its notes.
+- **Report.** The plugin writes it from its own record. The first line is `passed`, `done by hand`, `not verified` or `not fixed`. A pass with questions the checker could not settle says `passed with N open question(s)` and lists them first. Below it are your request, your yes, the result, the check counts and the checker's verdict with its notes.
 
 **When nothing works.** A count is never failure, and there is no limit on tries. After a web search for other ways, the AI may stop and say what is needed, such as a login or a key. The job then ends as `not fixed`, with what is needed in the first line of the report. A result is never padded or faked.
 

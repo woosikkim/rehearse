@@ -934,6 +934,62 @@ try:
     assert "nobody is there to say yes: " + S.WAIT in h.rehearse("yes")[0]
     print("nobody there: while a checker runs in the background, a result, its refusal and a yes say to wait for it; "
           "a checker's start clears the note of the visit before: ok")
+    # 17. open questions: stored from a counted visit, kept when left out, shown first; the checker runs its helpers
+    h = Proj(env=HEADLESS)
+    h.pre("Agent", **CHECKER)
+    t = stopped(h, V("PASS", lines=["apples"], open="which reading?"))  # one question as a lone string
+    assert h.state()["open"] == ["which reading?"] and "open questions nothing here settles" in t, t
+    assert "1 open question(s):\n- which reading?" in h.prompt("rehearse job")["systemMessage"]
+    h.bash("cat items.txt", ITEMS)
+    h.rehearse("result", "--expect", "L1", *RESULT[3:])
+    t = h.pre("Agent", **CHECKER)["hookSpecificOutput"]["updatedInput"]["prompt"]
+    assert "## Open questions from earlier visits\n- which reading?" in t, t
+    stopped(h, V("PASS"))
+    assert h.phase() == "make" and h.state()["open"] == ["which reading?"]
+    h = Proj(env=HEADLESS)
+    for c in ("grep -o 'a\\.b' items.txt", "grep -o 'S4.\\{0,200\\}' items.txt", "grep -o x items.txt > out.txt",
+              "zip -o a.zip items.txt"):
+        h.pre("Bash", command=c)
+    assert h.state()["created"] == [os.path.realpath(h.j(x)) for x in ("out.txt", "a.zip")], h.state()["created"]
+    for c in ("echo 'print(9)' > $PWD/main.py", "cat > $D/helper.py"):  # a code file written while locked, as in 6.2.0
+        assert denied(h.pre("Bash", command=c)), c
+    assert h.pre("Bash", command="python3 $D/helper.py") is None  # as in 6.2.0: that write never happened
+    odd = os.path.join(TMP, "a^b-%s.py" % h.sid)
+    h.pre("Bash", command="printf 'print(1)' > '%s'" % odd)
+    assert "was created during this job" in text(h.pre("Bash", command="python3 '%s'" % odd))
+    assert h.pre("Bash", WHO, command="python3 '%s'" % odd) is None  # the checker runs the helper it wrote
+    assert denied(h.pre("Bash", {"agent_type": "general-purpose", "agent_id": "g1"}, command="python3 '%s'" % odd))
+    b = checked()
+    for given, left in ((["old\n## x", None, 3, ["y"]], ["old ## x"]), ([], [])):  # each return replaces the list
+        b.pre("Agent", **CHECKER)
+        stopped(b, V("SEND_BACK", open=given))
+        assert b.state()["open"] == left and check(b), b.state()["open"]
+    b.pre("Agent", **CHECKER)
+    stopped(b, "done\n" + json.dumps({"open": ["no verdict?"]}))  # a visit that does not count stores nothing
+    assert b.state()["open"] == [] and b.phase() == "check"
+    b.pre("Agent", **CHECKER)
+    t = stopped(b, V("PASS", open=["first?", "second?"]))  # a person was there: the field is honoured too
+    assert report(b).startswith("passed with 2 open question(s)\n- first?\n- second?\n\n## The request"), report(b)
+    assert "(passed with 2 open question(s)); " in t and "its open questions first, then end the turn\n- first?" in t
+    assert "passed with 2 open question(s):\n- first?" in b.rehearse("job")[0]
+    for args in (("result", "--help"), ("check", "-h"), ("fetch", "--help"), ("job", "--help")):
+        so, out = b.rehearse(*args)
+        assert '"kind": "help", "ok": true' in so and "no result recorded" not in str(out), (args, so, out)
+    so = b.rehearse("result", "--expect", "L1", "contains", "-h", "--cite", "step:S1")[0]  # -h as a value: exit 2
+    assert '"ok": false, "error": "bad arguments' in so, so
+    c = checked()
+    c.pre("Agent", **CHECKER)
+    c.rehearse(*RESULT)  # the way back while it runs: its visit is stale
+    stopped(c, V("PASS", open=["stale?"]))
+    assert "open" not in c.state() and c.phase() == "try", c.state().get("open")
+    c.prompt("yes, go on")
+    c.rehearse("yes", "--says", "yes, go on")
+    check(c)
+    c.pre("Agent", **CHECKER)
+    stopped(c, V("CANNOT_CHECK", findings=[{"what": "a key", "evidence": "401"}], open=["q?"]))
+    assert report(c).startswith("not verified: a key\nopen questions:\n- q?\n\n## The request"), report(c)
+    print("open questions: kept until a visit returns the field again, shown to the builder and the next checker, a "
+          "pass with them says so first; the checker runs its own helpers; --help is no bad argument: ok")
 except BaseException:
     log = os.path.join(DATA, "hook-errors.log")
     if os.path.exists(log):

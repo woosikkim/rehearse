@@ -17,7 +17,7 @@ A step that costs money or cannot be undone is never tried for real without the 
 
 ## The order of the job
 
-**Try.** Project files are locked. Do the whole job by hand on a small amount, from start to finish. Then register the real result:
+**Try.** Project files are locked. Do the whole job by hand on a small amount, from start to finish. When a person is there and the request leaves open a point that would change the result, ask them and wait for the answer before you register it. Then register the real result:
 
 ```
 rehearse result --expect '<what, in the user's words>' <check> '<value>' --cite <source> [--expect ... --cite ...]
@@ -27,7 +27,7 @@ Checks: `equals`, `contains`, `regex`. Sources: `step:S<n>`, `fixture:<name>` or
 
 - The user says yes: `rehearse yes --says '<their whole message>'`. If they only needed the result once, add `--once` and the job ends here.
 - The user says what is wrong: record no yes. Keep trying, register a new result, show it again.
-- Nobody is there (the plugin says so): start the `rehearse:checker` agent first. It writes what must be true, as lines L1, L2 and so on. Each row of your result names its line in place of the words: `--expect L1 <check> '<value>' --cite <source>`, one row for every line. Then start the checker again: it approves the values and edits open, or it says what is wrong. You never change a line. If you think a line is wrong or cannot be done, say why in the prompt you give the checker.
+- Nobody is there (the plugin says so): start the `rehearse:checker` agent first. It writes what must be true, as lines L1, L2 and so on. Each row of your result names its line in place of the words: `--expect L1 <check> '<value>' --cite <source>`, one row for every line. Then start the checker again: it approves the values and edits open, or it says what is wrong. You never change a line. If you think a line is wrong or cannot be done, say why in the prompt you give the checker. The plugin shows you the checker's open questions: where it is cheap, make your work cover each reading.
 
 **Build.** Edits are open. Write the script from the noted steps, then:
 

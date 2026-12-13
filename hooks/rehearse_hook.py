@@ -223,7 +223,9 @@ def on_pre(p, sid):
         created = set(s["created"])
         for seg in segs:
             pp = seg["pp"]
-            if pp and os.path.isabs(pp) and pp not in made and (pp in created or new_code_file(s, pp)):
+            # not for the checker: it runs the helpers it wrote; each subagent call names it (probes P1, P18d)
+            if pp and os.path.isabs(pp) and pp not in made and p.get("agent_type") != F5.CHECKER and (
+                    pp in created or new_code_file(s, pp)):
                 return deny(s, "%s was created during this job; it may not run while edits are locked. Run "
                                "programs that existed when the job started" % pp)
             made.update(seg["outputs"])
