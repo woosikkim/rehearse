@@ -107,7 +107,7 @@ def cmd_result(s, argv):
     if why:
         print("result refused: " + why)
         return result(s["run_id"], "result", ok=False, error=why)
-    print(F5.table(rows) + "\n\nshow the user this table and ask once: is this the result you want?")
+    print(F5.table(F5.mark(s, rows)) + "\n\n" + F5.ask(s))
     return result(s["run_id"], "result", ok=True, rows=rows)
 
 
