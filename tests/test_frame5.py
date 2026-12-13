@@ -975,8 +975,9 @@ try:
     for args in (("result", "--help"), ("check", "-h"), ("fetch", "--help"), ("job", "--help")):
         so, out = b.rehearse(*args)
         assert '"kind": "help", "ok": true' in so and "no result recorded" not in str(out), (args, so, out)
-    so = b.rehearse("result", "--expect", "L1", "contains", "-h", "--cite", "step:S1")[0]  # -h as a value: exit 2
-    assert '"ok": false, "error": "bad arguments' in so, so
+    so = b.rehearse("result", "--expect", "L1", "contains", "-h", "--cite", "step:S1")[0]  # -h as a value: no help;
+    assert '"kind": "result", "ok": false' in so, so  # bad arguments on an older Python, refused for the phase on a newer
+    assert '"ok": false, "error": "bad arguments' in b.rehearse("result", "--nope")[0]  # exit 2 stays refused
     c = checked()
     c.pre("Agent", **CHECKER)
     c.rehearse(*RESULT)  # the way back while it runs: its visit is stale
