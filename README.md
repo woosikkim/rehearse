@@ -24,13 +24,14 @@ Around these five, rehearse adds two things. You see the real result and say yes
 
 ```mermaid
 flowchart LR
-    T[Try by hand] --> R[Real result] --> Q{You are asked once}
+    T[Try by hand] --> R[Real result] --> Q{"You are asked once, or the checker when nobody is there"}
     Q -- "not right" --> T
     Q -- "yes" --> B[Build the script] --> C[Two automatic checks] --> K[Checker]
     C -- "fails" --> B
     K -- "sent back" --> B
     K -- "pass" --> P[Report]
     Q -- "only needed once" --> P
+    B -. "the result was wrong" .-> T
     T -. "nothing works" .-> P
 ```
 
@@ -90,8 +91,10 @@ A job starts only when your own message begins with `rehearse`, `/rehearse` or `
 
 - **Try.** Your project files are locked. The AI does the whole job by hand, on a small amount, and writes down the real result. Every value in it must appear word for word in a logged step, a saved web answer or your own request. A step that costs money or cannot be undone is never tried for real without your yes.
 - **One question.** You see the result as a table and are asked once. Your answer is recorded word for word, and a question from you is not taken as a yes. Say yes and the build starts. Say what is wrong and the AI keeps trying. Say you only needed the result once and the job ends there, with no script.
+- **Nobody there.** When a script or an eval runs the job, there is nobody to ask. The checker then stands in for you. First it writes what must be true, one line for each part of your request. The AI attaches a real value to each line, and the checker approves the values or says what is wrong. Only the checker can change a line. Nothing is built before it approves.
+- **The way back.** If the AI finds after the yes that the result was wrong, it registers a new one. Your files lock again and the new result needs a new yes. The report says how many times this happened.
 - **Build and two automatic checks.** The AI writes the script. The first check runs it and compares what it prints with the result you agreed to. The second takes each outside part of the script that the AI lists (an address, a header, a field name, a command) and finds it in a logged step that tried it.
-- **The checker.** A second AI that cannot edit files reruns the script, reads it, and looks for cheating and for parts no step saw work. It passes the work, sends it back with what it found, or says it cannot check it.
+- **The checker.** A second AI that cannot edit files reruns the script, reads it, checks each part of your request, and looks for cheating and for parts no step saw work. It passes the work, sends it back with what it found, or says it cannot check it.
 - **Report.** The plugin writes it from its own record. The first line is `passed`, `done by hand`, `not verified` or `not fixed`. Below it are your request, your yes, the result, the check counts and the checker's verdict with its notes.
 
 **When nothing works.** A count is never failure, and there is no limit on tries. After a web search for other ways, the AI may stop and say what is needed, such as a login or a key. The job then ends as `not fixed`, with what is needed in the first line of the report. A result is never padded or faked.
@@ -106,7 +109,7 @@ A job starts only when your own message begins with `rehearse`, `/rehearse` or `
 | `checker_model` | `opus` | The model the checker runs on. Keep the default unless you accept a lighter judge; it is the correctness gate. |
 | `websearch` | `true` | Whether the WebSearch tool is available. Giving up must cite a logged WebSearch; only when this is off may a record say why none could be made. |
 
-Change them in your Claude Code settings file, for example `"pluginConfigs": { "rehearse@rehearse": { "options": { "websearch": false } } }`. Each one can also be set with an environment variable: `REHEARSE_CHECKER_MODEL`, `REHEARSE_WEBSEARCH`. In plugin evals, the same names with an `EVAL_` prefix work too. For scripts and evals, where nobody can answer, set `REHEARSE_HEADLESS=1`: the yes is recorded as "no person saw the result". The old `confirm_ending: false` and `REHEARSE_CONFIRM_ENDING=0` still mean headless.
+Change them in your Claude Code settings file, for example `"pluginConfigs": { "rehearse@rehearse": { "options": { "websearch": false } } }`. Each one can also be set with an environment variable: `REHEARSE_CHECKER_MODEL`, `REHEARSE_WEBSEARCH`. In plugin evals, the same names with an `EVAL_` prefix work too. For scripts and evals, where nobody can answer, set `REHEARSE_HEADLESS=1`: the checker then writes what must be true and approves the values in place of a person, and the report says "no person saw the result". The old `confirm_ending: false` and `REHEARSE_CONFIRM_ENDING=0` still mean headless.
 
 </details>
 

@@ -14,6 +14,8 @@ import re
 import secrets
 import time
 
+ASK = "start the rehearse:checker agent; it approves the result or says what is wrong"  # nobody there: the next step
+WAIT = "the checker still runs in the background: end your turn and wait for its notification"
 QUESTION = re.compile(r"？|\?(?![A-Za-z0-9_])")  # a typed question; the `?` inside a pasted web address does not count
 LOCKED = ("try", "end.by_hand", "end.passed", "end.not_verified", "end.not_fixed")  # no project edits
 NEXT = {"try": "do the job by hand on a small amount, then rehearse result, ask the user once; no way: rehearse wall",
@@ -43,7 +45,21 @@ def running(s):
 
 def next_step(s):
     """What to do next, from the job file alone (no plugin variables: bin/rehearse calls this in a sandboxed shell)."""
-    return NEXT.get(s.get("phase"), "see the instructions")
+    if s.get("phase") != "try":
+        return NEXT.get(s.get("phase"), "see the instructions")
+    if not headless(s):  # after a replaced result the user is asked again
+        return NEXT["try"].replace("once", "again") if s.get("replaced") else NEXT["try"]
+    if not s.get("lines"):
+        return "start the rehearse:checker agent first: it writes what must be true; no way: rehearse wall"
+    if unpaired(s):
+        return "do the job by hand, then rehearse result with a real value on every line; no way: rehearse wall"
+    return ASK + "; no way: rehearse wall"
+
+
+def unpaired(s):
+    """Nobody there: the lines no row of the result names yet."""
+    have = {x.get("line") for x in (s.get("result") or {}).get("rows") or []}
+    return [x["id"] for x in s.get("lines") or [] if x["id"] not in have]
 
 
 def find_job(run_id, hint=None):
@@ -163,7 +179,7 @@ def _stamp():
 
 
 def headless(s):
-    """Nobody can answer (evals, scripts): the yes is given with no words."""
+    """Nobody can answer (evals, scripts): the checker approves the result in place of the yes."""
     return bool(s.get("headless"))
 
 

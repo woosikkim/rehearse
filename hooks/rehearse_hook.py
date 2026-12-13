@@ -192,7 +192,8 @@ def on_pre(p, sid):
     # results.jsonl is what the hook reads, commands.jsonl is what citations cite, state.json is what bin reads
     # ponytail: edit tools and shell write targets only; a script opening the file for append is not seen
     own = {os.path.realpath(os.path.join(s["run_folder"], n)) for n in PLUGIN_FILES}
-    need = "edits are locked until the user's yes, and once the job has ended"
+    need = "edits are locked until %s, and once the job has ended" % (
+        "the checker approves the result" if S.headless(s) else "the user's yes")
     if tool in EDIT_TOOLS:
         path = tin.get("file_path") or tin.get("notebook_path")
         if not path:

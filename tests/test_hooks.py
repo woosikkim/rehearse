@@ -596,7 +596,7 @@ try:
                           ({"EVAL_REHEARSE_CONFIRM_ENDING": "false"}, True), ({"CLAUDE_PLUGIN_OPTION_HEADLESS": "yes"}, True)):
         q = Proj({})
         out = q.start(env=env)
-        assert q.state()["headless"] is headless and ("nobody is there" in ctx(out)) is headless, env
+        assert q.state()["headless"] is headless and ("headless: nobody is there" in ctx(out)) is headless, env  # the start line
     print("the start: a folder too big to snapshot in the budget starts no job and says so; headless, also by the old "
           "confirm_ending spelling: ok")
 
